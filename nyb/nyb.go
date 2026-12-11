@@ -96,6 +96,14 @@ func (bot *Settings) Start() {
 	irc := bot.irc
 	irc.Info("Starting the bot...")
 
+	// Load the zones and set the countdown state before connecting,
+	// so that commands are answered correctly from the start
+	if err := bot.decodeZones(Zones); err != nil {
+		irc.Crit("Decode zones error: " + err.Error())
+		return
+	}
+	bot.setPending()
+
 	bot.addTriggers()
 	go bot.ircControl()
 
@@ -104,10 +112,6 @@ func (bot *Settings) Start() {
 	time.Sleep(time.Second * 5)
 	irc.Info("Got start...")
 
-	if err := bot.decodeZones(Zones); err != nil {
-		irc.Crit("Decode zones error: " + err.Error())
-		return
-	}
 	for {
 		bot.loopTimeZones()
 		var zonesFinishedMsg = bot.col("That's it") + ", Year " +
@@ -136,6 +140,34 @@ func (bot *Settings) decodeZones(z []byte) error {
 	return nil
 }
 
+// setZone sets the countdown state for when zones[i] is the next zone
+func (bot *Settings) setZone(i int) {
+	bot.mu.Lock()
+	defer bot.mu.Unlock()
+	zones := bot.zones
+	bot.next = zones[i]
+	if i == 0 {
+		bot.previous = zones[len(zones)-1]
+	} else {
+		bot.previous = zones[i-1]
+	}
+	bot.remaining = len(zones) - i
+}
+
+// setPending sets the countdown state to the first zone
+// that hasn't reached the new year yet
+func (bot *Settings) setPending() {
+	zones := bot.zones
+	i := 0
+	for ; i < len(zones)-1; i++ {
+		dur := time.Minute * time.Duration(zones[i].Offset*60)
+		if now().UTC().Add(dur).Before(bot.target) {
+			break
+		}
+	}
+	bot.setZone(i)
+}
+
 const reconnectInterval = time.Second * 30
 
 func (bot *Settings) ircControl() {
@@ -152,15 +184,7 @@ func (bot *Settings) loopTimeZones() {
 	irc := bot.irc
 	for i := 0; i < len(zones); i++ {
 		dur := time.Minute * time.Duration(zones[i].Offset*60)
-		bot.mu.Lock()
-		bot.next = zones[i]
-		if i == 0 {
-			bot.previous = zones[len(zones)-1]
-		} else {
-			bot.previous = zones[i-1]
-		}
-		bot.remaining = len(zones) - i
-		bot.mu.Unlock()
+		bot.setZone(i)
 		if now().UTC().Add(dur).Before(bot.target) {
 			time.Sleep(time.Second * 2)
 			irc.Info(fmt.Sprintf("Zone pending: %.2f", zones[i].Offset))
