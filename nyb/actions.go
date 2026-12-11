@@ -58,12 +58,25 @@ func (bot *Settings) addTriggers() {
 		Action: func(b *kitty.Bot, m *kitty.Message) {
 			b.Info("Querying next...")
 			st := bot.snapshot()
-			dur := time.Minute * time.Duration(st.next.Offset*60)
-			if now().UTC().Add(dur).After(st.target) {
+			// Don't trust st.next alone: right at a zone's midnight it still
+			// points at the zone that just celebrated until the loop moves on.
+			// Pick the first zone (east to west) that hasn't reached the target yet.
+			t := now().UTC()
+			pending := false
+			var dur time.Duration
+			for _, zone := range st.zones {
+				dur = time.Minute * time.Duration(zone.Offset*60)
+				if t.Add(dur).Before(st.target) {
+					st.next = zone
+					pending = true
+					break
+				}
+			}
+			if !pending {
 				b.Reply(m, fmt.Sprintf("No more next, %d is here AoE", st.target.Year()))
 				return
 			}
-			hdur := humanDur(st.target.Sub(now().UTC().Add(dur)))
+			hdur := humanDur(st.target.Sub(t.Add(dur)))
 			hdur = bot.col(hdur)
 			var next = bot.col("Next New Year") + " in "
 			max := b.ReplyMaxSize(m)
