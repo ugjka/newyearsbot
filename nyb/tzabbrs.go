@@ -89,11 +89,13 @@ func parseZoneInfo(data []byte, target time.Time) (abbrs map[string]int) {
 	}
 	abbrs["UTC"] = 0
 	abbrs["Z"] = 0
-	milneg := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "K", "L", "M"}
-	milpos := []string{"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y"}
+	// military zones: Alpha (A) = UTC+1 ... Mike (M) = UTC+12 (J is skipped),
+	// November (N) = UTC-1 ... Yankee (Y) = UTC-12
+	milpos := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "K", "L", "M"}
+	milneg := []string{"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y"}
 	for i := 1; i <= 12; i++ {
-		abbrs[milneg[i-1]] = -i * 3600
 		abbrs[milpos[i-1]] = i * 3600
+		abbrs[milneg[i-1]] = -i * 3600
 	}
 	tzCSV = nil
 	return abbrs
