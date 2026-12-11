@@ -71,7 +71,7 @@ func (t TZ) Format(max int, color bool) (x string) {
 				x += ")"
 			}
 		}
-		if len(x) > total {
+		if len(x) > total && prev > 0 {
 			x = x[:prev-1] + "\n" + x[prev:]
 			total += max
 		}
