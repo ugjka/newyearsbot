@@ -81,7 +81,9 @@ func parseZoneInfo(data []byte, target time.Time) (abbrs map[string]int) {
 	for abbr, offsets := range counter {
 		max = 0
 		for offset, count := range offsets {
-			if count > max {
+			// on a tie pick the smaller offset, so the result
+			// doesn't depend on map iteration order
+			if count > max || (count == max && offset < abbrs[abbr]) {
 				max = count
 				abbrs[abbr] = offset
 			}
