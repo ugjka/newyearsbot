@@ -258,13 +258,38 @@ func (n *NominatimResult) UnmarshalJSON(data []byte) (err error) {
 	return
 }
 
-// cache and client for NominatimFetcher
+// Nominatim usage policy asks for no more than 1 request per second,
+// we stay well under it
+const nominatimInterval = 2 * time.Second
+
+// cache, client and rate limiter for NominatimFetcher
 var nominatim = struct {
 	cache map[string]NominatimResults
 	sync.RWMutex
 	http.Client
+	limitMu sync.Mutex
+	last    time.Time
 }{
-	cache: make(map[string]NominatimResults),
+	cache:  make(map[string]NominatimResults),
+	Client: http.Client{Timeout: 10 * time.Second},
+}
+
+// nominatimWait blocks until at least nominatimInterval
+// has passed since the previous Nominatim request
+func nominatimWait() {
+	nominatim.limitMu.Lock()
+	defer nominatim.limitMu.Unlock()
+	if wait := nominatimInterval - time.Since(nominatim.last); wait > 0 {
+		time.Sleep(wait)
+	}
+	nominatim.last = time.Now()
+}
+
+func nominatimCached(url string) (NominatimResults, bool) {
+	nominatim.RLock()
+	defer nominatim.RUnlock()
+	v, ok := nominatim.cache[url]
+	return v, ok
 }
 
 func NominatimFetcher(email, server, query string) (res NominatimResults, err error) {
@@ -288,12 +313,14 @@ func NominatimFetcherLong(email, server, country, city, query string) (res Nomin
 	maps.Add("limit", "1")
 	maps.Add("email", email)
 	url := server + "/search?" + maps.Encode()
-	nominatim.RLock()
-	if v, ok := nominatim.cache[url]; ok {
-		nominatim.RUnlock()
+	if v, ok := nominatimCached(url); ok {
 		return v, nil
 	}
-	nominatim.RUnlock()
+	nominatimWait()
+	// someone may have fetched the same query while we waited
+	if v, ok := nominatimCached(url); ok {
+		return v, nil
+	}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return
