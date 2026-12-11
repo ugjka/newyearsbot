@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strings"
 	"time"
 
 	kitty "github.com/ugjka/kittybot"
@@ -95,7 +96,7 @@ func (bot *Settings) Start() {
 		var zonesFinishedMsg = bot.col("That's it") + ", Year " +
 			bot.col("%d") + " is here " +
 			bot.col("Anywhere on Earth")
-		for _, ch := range irc.Channels {
+		for _, ch := range bot.channelNames() {
 			irc.Msg(ch, fmt.Sprintf(zonesFinishedMsg, bot.target.Year()))
 		}
 		irc.Info("All zones finished...")
@@ -148,7 +149,7 @@ func (bot *Settings) loopTimeZones() {
 				next = bot.col("Final New Year") + " in "
 			}
 			help := fmt.Sprintf(helpMsg, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix)
-			for _, ch := range irc.Channels {
+			for _, ch := range bot.channelNames() {
 				max := irc.MsgMaxSize(ch)
 				max -= len(next)
 				max -= len(hdur)
@@ -167,7 +168,7 @@ func (bot *Settings) loopTimeZones() {
 			<-timer.C
 			timer.Stop()
 			var happy = bot.col("Happy New Year") + " in "
-			for _, ch := range irc.Channels {
+			for _, ch := range bot.channelNames() {
 				max := irc.MsgMaxSize(ch)
 				max -= len(happy)
 				irc.Msg(ch, happy+zones[i].Format(max, bot.Colors))
@@ -183,4 +184,14 @@ func (bot *Settings) col(s string) string {
 		s = "\x02\x0302" + s + "\x0f"
 	}
 	return s
+}
+
+// channelNames returns the configured channels without their keys
+// ("#chan:key" -> "#chan"), for use as message targets
+func (bot *Settings) channelNames() []string {
+	names := make([]string, len(bot.Channels))
+	for i, ch := range bot.Channels {
+		names[i], _, _ = strings.Cut(ch, ":")
+	}
+	return names
 }
