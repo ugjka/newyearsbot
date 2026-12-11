@@ -157,12 +157,12 @@ func (bot *Settings) loopTimeZones() {
 				if !bot.first {
 					irc.Msg(ch, next+hdur+" in "+zones[i].Format(max, bot.Colors))
 					irc.Msg(ch, help)
-					bot.first = true
 				} else {
 					irc.Msg(ch, next+hdur+". "+
 						fmt.Sprintf("See %snext or %shelp.", bot.Prefix, bot.Prefix))
 				}
 			}
+			bot.first = true
 			//Wait till Target in Timezone
 			timer := NewTimer(bot.target.Sub(now().UTC().Add(dur)))
 			<-timer.C
