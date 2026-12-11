@@ -191,7 +191,7 @@ func (bot *Settings) loopTimeZones() {
 			hdur := humanDur(bot.target.Sub(now().UTC().Add(dur)))
 			hdur = bot.col(hdur)
 			next := bot.col("Next New Year") + " in "
-			if i == 0 && !(now().Month() == time.January && now().Day() < 2) {
+			if utc := now().UTC(); i == 0 && !(utc.Month() == time.January && utc.Day() < 2) {
 				next = bot.col("First New Year") + " in "
 			}
 			if i == len(zones)-1 {
