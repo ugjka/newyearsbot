@@ -149,14 +149,14 @@ func main() {
 				localTCPAddr := net.TCPAddr{
 					IP: localAddr.IP,
 				}
-				remoteAddr, err := net.ResolveTCPAddr("tcp", c.Server)
-				if err != nil {
-					return nil, err
+				// resolve the server on every dial, try all of its addresses
+				// that match the bind address family, with a timeout
+				dialer := &net.Dialer{
+					LocalAddr: &localTCPAddr,
+					Timeout:   30 * time.Second,
+					KeepAlive: 30 * time.Second,
 				}
-				dialer := func(network string, addr string) (net.Conn, error) {
-					return net.DialTCP(network, &localTCPAddr, remoteAddr)
-				}
-				return dialer, nil
+				return dialer.Dial, nil
 			}()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "BINDHOST:", err)
