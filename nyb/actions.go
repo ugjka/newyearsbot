@@ -57,19 +57,20 @@ func (bot *Settings) addTriggers() {
 		},
 		Action: func(b *kitty.Bot, m *kitty.Message) {
 			b.Info("Querying next...")
-			dur := time.Minute * time.Duration(bot.next.Offset*60)
-			if now().UTC().Add(dur).After(bot.target) {
-				b.Reply(m, fmt.Sprintf("No more next, %d is here AoE", bot.target.Year()))
+			st := bot.snapshot()
+			dur := time.Minute * time.Duration(st.next.Offset*60)
+			if now().UTC().Add(dur).After(st.target) {
+				b.Reply(m, fmt.Sprintf("No more next, %d is here AoE", st.target.Year()))
 				return
 			}
-			hdur := humanDur(bot.target.Sub(now().UTC().Add(dur)))
+			hdur := humanDur(st.target.Sub(now().UTC().Add(dur)))
 			hdur = bot.col(hdur)
 			var next = bot.col("Next New Year") + " in "
 			max := b.ReplyMaxSize(m)
 			max -= len(next)
 			max -= len(hdur)
 			max -= 4
-			b.Reply(m, next+hdur+" in "+bot.next.Format(max, bot.Colors))
+			b.Reply(m, next+hdur+" in "+st.next.Format(max, bot.Colors))
 		},
 	})
 
@@ -82,10 +83,11 @@ func (bot *Settings) addTriggers() {
 		},
 		Action: func(b *kitty.Bot, m *kitty.Message) {
 			b.Info("Querying previous...")
-			dur := time.Minute * time.Duration(bot.previous.Offset*60)
-			hdur := humanDur(now().UTC().Add(dur).Sub(bot.target))
-			if bot.previous.Offset == -12 {
-				hdur = humanDur(now().UTC().Add(dur).Sub(bot.target.AddDate(-1, 0, 0)))
+			st := bot.snapshot()
+			dur := time.Minute * time.Duration(st.previous.Offset*60)
+			hdur := humanDur(now().UTC().Add(dur).Sub(st.target))
+			if st.previous.Offset == -12 {
+				hdur = humanDur(now().UTC().Add(dur).Sub(st.target.AddDate(-1, 0, 0)))
 			}
 			hdur = bot.col(hdur)
 			var prev = bot.col("Previous New Year") + " was "
@@ -93,7 +95,7 @@ func (bot *Settings) addTriggers() {
 			max -= len(prev)
 			max -= len(hdur)
 			max -= 8
-			b.Reply(m, prev+hdur+" ago in "+bot.previous.Format(max, bot.Colors))
+			b.Reply(m, prev+hdur+" ago in "+st.previous.Format(max, bot.Colors))
 		},
 	})
 
@@ -105,12 +107,13 @@ func (bot *Settings) addTriggers() {
 		},
 		Action: func(b *kitty.Bot, m *kitty.Message) {
 			b.Info("Querying remaining...")
+			st := bot.snapshot()
 			plural := "s"
-			if bot.remaining == 1 {
+			if st.remaining == 1 {
 				plural = ""
 			}
-			pct := ((float64(len(bot.zones)) - float64(bot.remaining)) / float64(len(bot.zones)) * 100)
-			b.Reply(m, fmt.Sprintf("%d timezone%s remaining. %.2f%% are in the new year", bot.remaining, plural, pct))
+			pct := ((float64(len(st.zones)) - float64(st.remaining)) / float64(len(st.zones)) * 100)
+			b.Reply(m, fmt.Sprintf("%d timezone%s remaining. %.2f%% are in the new year", st.remaining, plural, pct))
 		},
 	})
 
@@ -253,14 +256,15 @@ func (bot *Settings) newYear(location string) (string, error) {
 	if err != nil {
 		return "", errNoZone
 	}
-	offset := zoneOffset(bot.target, zone)
+	target := bot.snapshot().target
+	offset := zoneOffset(target, zone)
 	address := res[0].DisplayName
-	if now().UTC().Add(offset).Before(bot.target) {
-		hdur := humanDur(bot.target.Sub(now().UTC().Add(offset)))
+	if now().UTC().Add(offset).Before(target) {
+		hdur := humanDur(target.Sub(now().UTC().Add(offset)))
 		const newYearFutureMsg = "New Year in %s will happen in %s"
 		return fmt.Sprintf(newYearFutureMsg, address, hdur), nil
 	}
-	hdur := humanDur(now().UTC().Add(offset).Sub(bot.target))
+	hdur := humanDur(now().UTC().Add(offset).Sub(target))
 	const newYearPastMsg = "New Year in %s happened %s ago"
 	return fmt.Sprintf(newYearPastMsg, address, hdur), nil
 }
@@ -276,15 +280,16 @@ func (bot *Settings) newYearInTZ(tzAbbr string) (msg string, err error) {
 		}
 	}
 
+	target := bot.snapshot().target
 	offsetdur := time.Duration(offset) * time.Second
 	t := now()
-	if t.UTC().Add(offsetdur).Before(bot.target) {
-		hdur := humanDur(bot.target.Sub(t.UTC().Add(offsetdur)))
+	if t.UTC().Add(offsetdur).Before(target) {
+		hdur := humanDur(target.Sub(t.UTC().Add(offsetdur)))
 		const newYearFutureMsg = "New Year in %s will happen in %s"
 		return fmt.Sprintf(newYearFutureMsg, tzAbbr, hdur), nil
 	}
 
-	hdur := humanDur(t.UTC().Add(offsetdur).Sub(bot.target))
+	hdur := humanDur(t.UTC().Add(offsetdur).Sub(target))
 	const newYearPastMsg = "New Year in %s happened %s ago"
 	return fmt.Sprintf(newYearPastMsg, tzAbbr, hdur), nil
 }

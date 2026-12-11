@@ -7,6 +7,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	kitty "github.com/ugjka/kittybot"
@@ -37,12 +38,26 @@ type Settings struct {
 }
 
 type extra struct {
+	// mu guards state, which the countdown loop writes
+	// and the command handlers read from their own goroutines
+	mu sync.RWMutex
+	state
+	first bool
+}
+
+type state struct {
 	zones     TZS
 	previous  TZ
 	next      TZ
 	remaining int
-	first     bool
 	target    time.Time
+}
+
+// snapshot returns a consistent copy of the countdown state
+func (bot *Settings) snapshot() state {
+	bot.mu.RLock()
+	defer bot.mu.RUnlock()
+	return bot.state
 }
 
 // New creates a new bot
@@ -75,7 +90,9 @@ func (bot *Settings) LogLvl(Lvl log.Lvl) {
 
 // Start starts the bot
 func (bot *Settings) Start() {
+	bot.mu.Lock()
 	bot.target = target
+	bot.mu.Unlock()
 	irc := bot.irc
 	irc.Info("Starting the bot...")
 
@@ -100,16 +117,22 @@ func (bot *Settings) Start() {
 			irc.Msg(ch, fmt.Sprintf(zonesFinishedMsg, bot.target.Year()))
 		}
 		irc.Info("All zones finished...")
+		bot.mu.Lock()
 		bot.target = bot.target.AddDate(1, 0, 0)
+		bot.mu.Unlock()
 		irc.Info(fmt.Sprintf("Wrapping the target date around to %d", bot.target.Year()))
 	}
 }
 
 func (bot *Settings) decodeZones(z []byte) error {
-	if err := json.Unmarshal(z, &bot.zones); err != nil {
+	var zones TZS
+	if err := json.Unmarshal(z, &zones); err != nil {
 		return err
 	}
-	sort.Sort(sort.Reverse(bot.zones))
+	sort.Sort(sort.Reverse(zones))
+	bot.mu.Lock()
+	bot.zones = zones
+	bot.mu.Unlock()
 	return nil
 }
 
@@ -129,6 +152,7 @@ func (bot *Settings) loopTimeZones() {
 	irc := bot.irc
 	for i := 0; i < len(zones); i++ {
 		dur := time.Minute * time.Duration(zones[i].Offset*60)
+		bot.mu.Lock()
 		bot.next = zones[i]
 		if i == 0 {
 			bot.previous = zones[len(zones)-1]
@@ -136,6 +160,7 @@ func (bot *Settings) loopTimeZones() {
 			bot.previous = zones[i-1]
 		}
 		bot.remaining = len(zones) - i
+		bot.mu.Unlock()
 		if now().UTC().Add(dur).Before(bot.target) {
 			time.Sleep(time.Second * 2)
 			irc.Info(fmt.Sprintf("Zone pending: %.2f", zones[i].Offset))
