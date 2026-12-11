@@ -36,7 +36,7 @@ CMD Options:
 -prefix		command prefix (default: !)
 -nossl		disable ssl for irc
 -nocheck	disable ssl verification (e.g. self signed ssl)
--nominatim	nominatim server (default: http://nominatim.openstreetmap.org)
+-nominatim	nominatim server (default: https://nominatim.openstreetmap.org)
 -nolimit	disable flood kick protection
 -colors		enable irc colors
 -bind		bind to host address

@@ -112,20 +112,20 @@ func postprocess() {
 			for _, co := range z.Countries {
 				if len(co.Cities) == 0 {
 					if !old.Exists(z.Offset, co.Name, "") {
-						old.Insert(z.Offset, co.Name, "")
+						old = old.Insert(z.Offset, co.Name, "")
 					}
 					continue
 				}
 				for _, ci := range co.Cities {
 					if !old.Exists(z.Offset, co.Name, ci) {
-						old.Insert(z.Offset, co.Name, ci)
+						old = old.Insert(z.Offset, co.Name, ci)
 					}
 				}
 			}
 		} else {
 			for _, co := range z.Countries {
 				if !old.Exists(z.Offset, co.Name, "") {
-					old.Insert(z.Offset, co.Name, "")
+					old = old.Insert(z.Offset, co.Name, "")
 				}
 			}
 		}

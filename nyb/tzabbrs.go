@@ -38,7 +38,7 @@ func parseZoneInfo(data []byte, target time.Time) (abbrs map[string]int) {
 	for _, entry := range entries {
 		entry = bytes.TrimSpace(entry)
 		if len(entry) == 0 {
-			break
+			continue
 		}
 		entry = bytes.ReplaceAll(entry, []byte{','}, []byte{' '})
 
