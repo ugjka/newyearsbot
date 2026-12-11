@@ -5,7 +5,9 @@ import "time"
 // Set the target year
 var target = func() time.Time {
 	tmp := now().UTC()
-	if tmp.Month() == time.January && tmp.Day() < 2 {
+	// The last zone (UTC-12) reaches the new year at 12:00 UTC on Jan 1,
+	// after that the current year is done and we target the next one
+	if tmp.Before(time.Date(tmp.Year(), time.January, 1, 12, 0, 0, 0, time.UTC)) {
 		return time.Date(tmp.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
 	}
 	//Debug target
