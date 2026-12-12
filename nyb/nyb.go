@@ -119,6 +119,7 @@ func (bot *Settings) Start() {
 		var zonesFinishedMsg = bot.col("That's it") + ", Year " +
 			bot.col("%d") + " is here " +
 			bot.col("Anywhere on Earth")
+		bot.warnIfOffline("all zones finished")
 		for _, ch := range bot.channelNames() {
 			irc.Msg(ch, fmt.Sprintf(zonesFinishedMsg, bot.target.Year()))
 		}
@@ -200,6 +201,7 @@ func (bot *Settings) loopTimeZones() {
 				next = bot.col("Final New Year") + " in "
 			}
 			help := fmt.Sprintf(helpMsg, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix, bot.Prefix)
+			bot.warnIfOffline(fmt.Sprintf("zone pending: %.2f", zones[i].Offset))
 			for _, ch := range bot.channelNames() {
 				max := irc.MsgMaxSize(ch)
 				max -= len(next)
@@ -219,6 +221,7 @@ func (bot *Settings) loopTimeZones() {
 			<-timer.C
 			timer.Stop()
 			var happy = bot.col("Happy New Year") + " in "
+			bot.warnIfOffline(fmt.Sprintf("announcing zone: %.2f", zones[i].Offset))
 			for _, ch := range bot.channelNames() {
 				max := irc.MsgMaxSize(ch)
 				max -= len(happy)
@@ -226,6 +229,17 @@ func (bot *Settings) loopTimeZones() {
 			}
 			irc.Info(fmt.Sprintf("Announcing zone: %.2f", zones[i].Offset))
 		}
+	}
+}
+
+// warnIfOffline logs a warning if the bot isn't connected and in its
+// channels right now: kittybot drops messages sent then, and only logs
+// that at debug level, so the announcement is lost
+func (bot *Settings) warnIfOffline(what string) {
+	select {
+	case <-bot.irc.JoinedChan():
+	default:
+		bot.irc.Warn("Not connected, announcement lost (" + what + ")")
 	}
 }
 
