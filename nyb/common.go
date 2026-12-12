@@ -381,12 +381,14 @@ func NominatimFetcher(email, server, query string) (res NominatimResults, err er
 // NominatimFetcherLong makes Nominatim API request,
 // waiting as long as it takes for its turn
 func NominatimFetcherLong(email, server, country, city, query string) (NominatimResults, error) {
-	return nominatimFetch(email, server, country, city, query, 0)
+	res, _, err := nominatimFetch(email, server, country, city, query, 0)
+	return res, err
 }
 
 // nominatimFetch makes Nominatim API request, waiting at most
-// maxWait for its turn (no limit with 0) or errNominatimBusy
-func nominatimFetch(email, server, country, city, query string, maxWait time.Duration) (res NominatimResults, err error) {
+// maxWait for its turn (no limit with 0) or errNominatimBusy.
+// fetched is true if it sent a request, the query wasn't cached
+func nominatimFetch(email, server, country, city, query string, maxWait time.Duration) (res NominatimResults, fetched bool, err error) {
 	maps := url.Values{}
 	if country != "" {
 		maps.Add("country", country)
@@ -403,7 +405,7 @@ func nominatimFetch(email, server, country, city, query string, maxWait time.Dur
 	maps.Add("email", email)
 	url := server + "/search?" + maps.Encode()
 	if v, ok := nominatimCached(url); ok {
-		return v, nil
+		return v, false, nil
 	}
 	var deadline time.Time
 	if maxWait > 0 {
@@ -412,7 +414,7 @@ func nominatimFetch(email, server, country, city, query string, maxWait time.Dur
 	for {
 		wait, err := nominatimReserve(deadline)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		time.Sleep(wait)
 		// a request failed while we waited and our slot is in
@@ -423,26 +425,27 @@ func nominatimFetch(email, server, country, city, query string, maxWait time.Dur
 	}
 	// someone may have fetched the same query while we waited
 	if v, ok := nominatimCached(url); ok {
-		return v, nil
+		return v, false, nil
 	}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return
 	}
 	req.Header.Set("User-Agent", userAgent)
+	fetched = true
 	resp, err := nominatim.Do(req)
 	if err != nil {
 		pause := nominatimFailed(0)
-		return nil, fmt.Errorf("%w, pausing lookups for %s", err, pause)
+		return nil, true, fmt.Errorf("%w, pausing lookups for %s", err, pause)
 	}
 	defer resp.Body.Close()
 	switch code := resp.StatusCode; {
 	case code == http.StatusTooManyRequests || code == http.StatusForbidden || code >= 500:
 		// rate limited, blocked or the server is in trouble: back off
 		pause := nominatimFailed(retryAfter(resp.Header))
-		return nil, fmt.Errorf("status: %d, pausing lookups for %s", code, pause)
+		return nil, true, fmt.Errorf("status: %d, pausing lookups for %s", code, pause)
 	case code != http.StatusOK:
-		return nil, fmt.Errorf("status: %d", code)
+		return nil, true, fmt.Errorf("status: %d", code)
 	}
 	nominatimOK()
 	data, err := io.ReadAll(resp.Body)

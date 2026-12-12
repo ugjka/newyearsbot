@@ -199,7 +199,7 @@ var (
 
 // placeQuery answers a query for a place with lookup, which asks Nominatim.
 // Every nick gets one lookup at a time, so nobody can fill the queue alone
-func (bot *Settings) placeQuery(b *kitty.Bot, m *kitty.Message, arg string, lookup func(string) (string, error)) {
+func (bot *Settings) placeQuery(b *kitty.Bot, m *kitty.Message, arg string, lookup func(string) (string, bool, error)) {
 	nick := strings.ToLower(m.From)
 	if !bot.startLookup(nick) {
 		b.Warn("Query: " + nick + ": " + errLookupPending.Error())
@@ -207,17 +207,36 @@ func (bot *Settings) placeQuery(b *kitty.Bot, m *kitty.Message, arg string, look
 		return
 	}
 	defer bot.endLookup(nick)
-	result, err := lookup(arg)
+	result, fetched, err := lookup(arg)
+	reply := b.Reply
+	if fetched {
+		// The answer to a query that took a Nominatim request skips the
+		// reply limit: the user waited their turn for it, and the Nominatim
+		// limit keeps these to one every 2 seconds anyway. Otherwise other
+		// replies could use up the limit and this one got dropped after
+		// the request was made. Cached answers stay limited
+		target := replyTarget(m)
+		reply = func(_ *kitty.Message, text string) { b.Msg(target, text) }
+	}
 	switch {
 	case err == nil:
-		b.Reply(m, result)
+		reply(m, result)
 	case err == errNoZone || err == errNoPlace || err == errNominatimBusy:
 		b.Warn("Query error: " + err.Error())
-		b.Reply(m, err.Error())
+		reply(m, err.Error())
 	default:
 		b.Warn("Query error: " + err.Error())
-		b.Reply(m, "Some error occurred!")
+		reply(m, "Some error occurred!")
 	}
+}
+
+// replyTarget is where b.Reply answers m, like kittybot does it:
+// the channel the message was sent to, or else its sender
+func replyTarget(m *kitty.Message) string {
+	if m.To != "" && strings.IndexByte("#&+!@%~", m.To[0]) >= 0 {
+		return m.To
+	}
+	return m.From
 }
 
 // startLookup marks a lookup underway for nick,
@@ -241,16 +260,16 @@ func (bot *Settings) endLookup(nick string) {
 	delete(bot.lookups, nick)
 }
 
-func (bot *Settings) time(location string) (string, error) {
+func (bot *Settings) time(location string) (string, bool, error) {
 	bot.irc.Info("Querying location: " + location)
 
-	res, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
+	res, fetched, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
 	if err != nil {
 		bot.irc.Warn("Nominatim error: " + err.Error())
-		return "", err
+		return "", fetched, err
 	}
 	if len(res) == 0 {
-		return "", errNoPlace
+		return "", fetched, errNoPlace
 	}
 	p := tz.Point{
 		Lat: res[0].Lat,
@@ -258,26 +277,26 @@ func (bot *Settings) time(location string) (string, error) {
 	}
 	tzid, err := tz.GetZone(p)
 	if err != nil {
-		return "", errNoZone
+		return "", fetched, errNoZone
 	}
 	zone, err := time.LoadLocation(tzid[0])
 	if err != nil {
-		return "", errNoZone
+		return "", fetched, errNoZone
 	}
 	address := res[0].DisplayName
 	msg := fmt.Sprintf("Time in %s is %s", address, now().In(zone).Format("Mon Jan 2 15:04:05 -0700 MST 2006"))
-	return msg, nil
+	return msg, fetched, nil
 }
 
-func (bot *Settings) newYear(location string) (string, error) {
+func (bot *Settings) newYear(location string) (string, bool, error) {
 	bot.irc.Info("Querying location: " + location)
-	res, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
+	res, fetched, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
 	if err != nil {
 		bot.irc.Warn("Nominatim error: " + err.Error())
-		return "", err
+		return "", fetched, err
 	}
 	if len(res) == 0 {
-		return "", errNoPlace
+		return "", fetched, errNoPlace
 	}
 	p := tz.Point{
 		Lat: res[0].Lat,
@@ -285,11 +304,11 @@ func (bot *Settings) newYear(location string) (string, error) {
 	}
 	tzid, err := tz.GetZone(p)
 	if err != nil {
-		return "", errNoZone
+		return "", fetched, errNoZone
 	}
 	zone, err := time.LoadLocation(tzid[0])
 	if err != nil {
-		return "", errNoZone
+		return "", fetched, errNoZone
 	}
 	target := bot.snapshot().target
 	offset := zoneOffset(target, zone)
@@ -297,11 +316,11 @@ func (bot *Settings) newYear(location string) (string, error) {
 	if now().UTC().Add(offset).Before(target) {
 		hdur := humanDur(target.Sub(now().UTC().Add(offset)))
 		const newYearFutureMsg = "New Year in %s will happen in %s"
-		return fmt.Sprintf(newYearFutureMsg, address, hdur), nil
+		return fmt.Sprintf(newYearFutureMsg, address, hdur), fetched, nil
 	}
 	hdur := humanDur(now().UTC().Add(offset).Sub(target))
 	const newYearPastMsg = "New Year in %s happened %s ago"
-	return fmt.Sprintf(newYearPastMsg, address, hdur), nil
+	return fmt.Sprintf(newYearPastMsg, address, hdur), fetched, nil
 }
 
 func (bot *Settings) newYearInTZ(tzAbbr string) (msg string, err error) {
