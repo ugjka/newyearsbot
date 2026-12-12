@@ -107,7 +107,9 @@ func (bot *Settings) Start() {
 	bot.addTriggers()
 	go bot.ircControl()
 
-	<-irc.Joined
+	// JoinedChan, not the Joined field: Run replaces
+	// the field at the end of every session
+	<-irc.JoinedChan()
 	// Neet to wait a bit for prefix
 	time.Sleep(time.Second * 5)
 	irc.Info("Got start...")
