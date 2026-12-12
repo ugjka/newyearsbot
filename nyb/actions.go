@@ -151,18 +151,7 @@ func (bot *Settings) addTriggers() {
 				return
 			}
 
-			result, err := bot.time(arg)
-			if err == errNoZone || err == errNoPlace {
-				b.Warn("Query error: " + err.Error())
-				b.Reply(m, err.Error())
-				return
-			}
-			if err != nil {
-				b.Warn("Query error: " + err.Error())
-				b.Reply(m, "Some error occurred!")
-				return
-			}
-			b.Reply(m, result)
+			bot.placeQuery(b, m, arg, bot.time)
 		},
 	})
 
@@ -197,32 +186,65 @@ func (bot *Settings) addTriggers() {
 				b.Reply(m, err.Error())
 				return
 			}
-			result, err := bot.newYear(arg)
-			if err == errNoZone || err == errNoPlace {
-				b.Warn("Query error: " + err.Error())
-				b.Reply(m, err.Error())
-				return
-			}
-			if err != nil {
-				b.Warn("Query error: " + err.Error())
-				b.Reply(m, "Some error occurred!")
-				return
-			}
-
-			b.Reply(m, result)
+			bot.placeQuery(b, m, arg, bot.newYear)
 		},
 	})
 }
 
 var (
-	errNoZone  = errors.New("couldn't get timezone for that location")
-	errNoPlace = errors.New("couldn't find that place")
+	errNoZone        = errors.New("couldn't get timezone for that location")
+	errNoPlace       = errors.New("couldn't find that place")
+	errLookupPending = errors.New("one place at a time please, still looking up your last one")
 )
+
+// placeQuery answers a query for a place with lookup, which asks Nominatim.
+// Every nick gets one lookup at a time, so nobody can fill the queue alone
+func (bot *Settings) placeQuery(b *kitty.Bot, m *kitty.Message, arg string, lookup func(string) (string, error)) {
+	nick := strings.ToLower(m.From)
+	if !bot.startLookup(nick) {
+		b.Warn("Query: " + nick + ": " + errLookupPending.Error())
+		b.Reply(m, errLookupPending.Error())
+		return
+	}
+	defer bot.endLookup(nick)
+	result, err := lookup(arg)
+	switch {
+	case err == nil:
+		b.Reply(m, result)
+	case err == errNoZone || err == errNoPlace || err == errNominatimBusy:
+		b.Warn("Query error: " + err.Error())
+		b.Reply(m, err.Error())
+	default:
+		b.Warn("Query error: " + err.Error())
+		b.Reply(m, "Some error occurred!")
+	}
+}
+
+// startLookup marks a lookup underway for nick,
+// false if there's one already
+func (bot *Settings) startLookup(nick string) bool {
+	bot.lookupMu.Lock()
+	defer bot.lookupMu.Unlock()
+	if bot.lookups[nick] {
+		return false
+	}
+	if bot.lookups == nil {
+		bot.lookups = make(map[string]bool)
+	}
+	bot.lookups[nick] = true
+	return true
+}
+
+func (bot *Settings) endLookup(nick string) {
+	bot.lookupMu.Lock()
+	defer bot.lookupMu.Unlock()
+	delete(bot.lookups, nick)
+}
 
 func (bot *Settings) time(location string) (string, error) {
 	bot.irc.Info("Querying location: " + location)
 
-	res, err := NominatimFetcher(bot.Email, bot.Nominatim, location)
+	res, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
 	if err != nil {
 		bot.irc.Warn("Nominatim error: " + err.Error())
 		return "", err
@@ -249,7 +271,7 @@ func (bot *Settings) time(location string) (string, error) {
 
 func (bot *Settings) newYear(location string) (string, error) {
 	bot.irc.Info("Querying location: " + location)
-	res, err := NominatimFetcher(bot.Email, bot.Nominatim, location)
+	res, err := nominatimFetch(bot.Email, bot.Nominatim, "", "", location, nominatimMaxWait)
 	if err != nil {
 		bot.irc.Warn("Nominatim error: " + err.Error())
 		return "", err

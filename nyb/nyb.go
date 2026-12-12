@@ -43,6 +43,9 @@ type extra struct {
 	mu sync.RWMutex
 	state
 	first bool
+	// nicks with a place lookup underway, guarded by lookupMu
+	lookupMu sync.Mutex
+	lookups  map[string]bool
 }
 
 type state struct {

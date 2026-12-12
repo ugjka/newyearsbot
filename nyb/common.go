@@ -262,6 +262,12 @@ func (n *NominatimResult) UnmarshalJSON(data []byte) (err error) {
 // we stay well under it
 const nominatimInterval = 2 * time.Second
 
+// nominatimMaxWait is the longest a bot query waits for its turn,
+// with more queued up than that the bot says it's busy instead
+const nominatimMaxWait = 20 * time.Second
+
+var errNominatimBusy = errors.New("too many lookups right now, try again in a bit")
+
 // cache, client and rate limiter for NominatimFetcher
 var nominatim = struct {
 	cache map[string]NominatimResults
@@ -274,15 +280,24 @@ var nominatim = struct {
 	Client: http.Client{Timeout: 10 * time.Second},
 }
 
-// nominatimWait blocks until at least nominatimInterval
-// has passed since the previous Nominatim request
-func nominatimWait() {
+// nominatimReserve takes the next free request slot, nominatimInterval
+// after the one before, and returns how long to wait for it.
+// With maxWait > 0 it takes none and returns errNominatimBusy
+// if the wait would be longer than that
+func nominatimReserve(maxWait time.Duration) (time.Duration, error) {
 	nominatim.limitMu.Lock()
 	defer nominatim.limitMu.Unlock()
-	if wait := nominatimInterval - time.Since(nominatim.last); wait > 0 {
-		time.Sleep(wait)
+	now := time.Now()
+	slot := nominatim.last.Add(nominatimInterval)
+	if slot.Before(now) {
+		slot = now
 	}
-	nominatim.last = time.Now()
+	wait := slot.Sub(now)
+	if maxWait > 0 && wait > maxWait {
+		return 0, errNominatimBusy
+	}
+	nominatim.last = slot
+	return wait, nil
 }
 
 func nominatimCached(url string) (NominatimResults, bool) {
@@ -296,8 +311,15 @@ func NominatimFetcher(email, server, query string) (res NominatimResults, err er
 	return NominatimFetcherLong(email, server, "", "", query)
 }
 
-// NominatimFetcher makes Nominatim API request
-func NominatimFetcherLong(email, server, country, city, query string) (res NominatimResults, err error) {
+// NominatimFetcherLong makes Nominatim API request,
+// waiting as long as it takes for its turn
+func NominatimFetcherLong(email, server, country, city, query string) (NominatimResults, error) {
+	return nominatimFetch(email, server, country, city, query, 0)
+}
+
+// nominatimFetch makes Nominatim API request, waiting at most
+// maxWait for its turn (no limit with 0) or errNominatimBusy
+func nominatimFetch(email, server, country, city, query string, maxWait time.Duration) (res NominatimResults, err error) {
 	maps := url.Values{}
 	if country != "" {
 		maps.Add("country", country)
@@ -316,7 +338,11 @@ func NominatimFetcherLong(email, server, country, city, query string) (res Nomin
 	if v, ok := nominatimCached(url); ok {
 		return v, nil
 	}
-	nominatimWait()
+	wait, err := nominatimReserve(maxWait)
+	if err != nil {
+		return nil, err
+	}
+	time.Sleep(wait)
 	// someone may have fetched the same query while we waited
 	if v, ok := nominatimCached(url); ok {
 		return v, nil
