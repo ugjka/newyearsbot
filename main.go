@@ -133,87 +133,28 @@ func main() {
 	}
 	var bots []*nyb.Settings
 	for _, c := range c {
-		var err error
-		var customTLSDial nyb.TLSDialFunc
-		var customDial nyb.DialFunc
-		if c.NoSSL && c.Bind != "" {
-			customDial, err = func() (nyb.DialFunc, error) {
-				if c.Bind == "" {
-					return nil, nil
-				}
-				localAddr, err := net.ResolveIPAddr("ip", c.Bind)
-				if err != nil {
-					return nil, err
-				}
-
-				localTCPAddr := net.TCPAddr{
-					IP: localAddr.IP,
-				}
-				// resolve the server on every dial, try all of its addresses
-				// that match the bind address family, with a timeout
-				dialer := &net.Dialer{
-					LocalAddr: &localTCPAddr,
-					Timeout:   30 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}
-				return dialer.Dial, nil
-			}()
+		// Dial with a timeout on every path. Without one kittybot falls back
+		// to tls.Dial, which waits forever on a server that never answers
+		// the TLS handshake, and the bot never gets to reconnect
+		dialer := &net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}
+		if c.Bind != "" {
+			localAddr, err := net.ResolveIPAddr("ip", c.Bind)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "BINDHOST:", err)
 				os.Exit(1)
 			}
+			// resolve the server on every dial, try all of its addresses
+			// that match the bind address family
+			dialer.LocalAddr = &net.TCPAddr{IP: localAddr.IP}
 		}
-		if !c.NoSSL && c.Bind != "" {
-			customTLSDial, err = func() (nyb.TLSDialFunc, error) {
-				if c.Bind == "" {
-					return nil, nil
-				}
-
-				localAddr, err := net.ResolveIPAddr("ip", c.Bind)
-				if err != nil {
-					return nil, err
-				}
-
-				localTCPAddr := net.TCPAddr{
-					IP: localAddr.IP,
-				}
-
-				dialer := &net.Dialer{
-					LocalAddr: &localTCPAddr,
-					Timeout:   30 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}
-
-				tlsSettings := &tls.Config{}
-				if c.NoCheck {
-					tlsSettings.InsecureSkipVerify = true
-				}
-
-				tlsdialer := func(network string, addr string, tlsConf *tls.Config) (*tls.Conn, error) {
-					return tls.DialWithDialer(dialer, network, addr, tlsSettings)
-				}
-				return tlsdialer, nil
-			}()
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "BINDHOST:", err)
-				os.Exit(1)
-			}
-		}
-		if !c.NoSSL && c.NoCheck && c.Bind == "" {
-			customTLSDial = func() nyb.TLSDialFunc {
-
-				dialer := &net.Dialer{
-					Timeout:   30 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}
-
-				skipverify := &tls.Config{InsecureSkipVerify: true}
-
-				tlsdialer := func(network string, addr string, tlsConf *tls.Config) (*tls.Conn, error) {
-					return tls.DialWithDialer(dialer, network, addr, skipverify)
-				}
-				return tlsdialer
-			}()
+		tlsSettings := &tls.Config{InsecureSkipVerify: c.NoCheck}
+		customDial := dialer.Dial
+		// the timeout covers the connection and the TLS handshake together
+		customTLSDial := func(network string, addr string, _ *tls.Config) (*tls.Conn, error) {
+			return tls.DialWithDialer(dialer, network, addr, tlsSettings)
 		}
 		bots = append(bots,
 			nyb.New(
