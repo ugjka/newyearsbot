@@ -8,8 +8,8 @@ pkgdesc='New Year Eve Irc Party Bot'
 arch=('x86_64')
 url="https://github.com/ugjka/${_pkgname}"
 license=('MIT')
-depends=('gtk3' 'glib2')
-makedepends=('go' 'go-tools' 'git' 'make')
+depends=('glibc')
+makedepends=('go' 'git' 'make')
 source=("$_pkgname"::"git+https://github.com/ugjka/${_pkgname}.git")
 md5sums=('SKIP')
 

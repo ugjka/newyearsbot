@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -347,4 +349,120 @@ func TestEmbedsTZDataOnlyWhereNeeded(t *testing.T) {
 			t.Errorf("the %s build embeds time/tzdata, it should use the system's", goos)
 		}
 	}
+}
+
+// pkgbuildArray returns the entries of a PKGBUILD array, like depends
+func pkgbuildArray(pkgbuild, name string) []string {
+	m := regexp.MustCompile(`(?m)^` + name + `=\(([^)]*)\)`).FindStringSubmatch(pkgbuild)
+	if m == nil {
+		return nil
+	}
+	var entries []string
+	for _, f := range strings.Fields(m[1]) {
+		entries = append(entries, strings.Trim(f, `'"`))
+	}
+	return entries
+}
+
+// The Arch package depends on exactly what the bot needs: the packages
+// of the libraries it links, the commands its build runs, and no files
+// that are gone (the gtk3 GUI was removed in 2020, its deps stayed)
+func TestArchPackage(t *testing.T) {
+	data, err := os.ReadFile("archlinux/PKGBUILD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgbuild := string(data)
+
+	t.Run("depends", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("builds the bot")
+		}
+		if runtime.GOOS != "linux" {
+			t.Skip("reads the libraries with ldd")
+		}
+		ldd, err := exec.LookPath("ldd")
+		if err != nil {
+			t.Skip("no ldd")
+		}
+		gocmd, err := exec.LookPath("go")
+		if err != nil {
+			t.Skip("no go command")
+		}
+		cc, err := exec.Command(gocmd, "env", "CC").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.LookPath(strings.TrimSpace(string(cc))); err != nil {
+			t.Skip("no C compiler, makepkg's builds have one")
+		}
+		// makepkg leaves CGO_ENABLED to go's default, on with a C compiler
+		bin := filepath.Join(t.TempDir(), "newyearsbot")
+		build := exec.Command(gocmd, "build", "-o", bin, ".")
+		build.Env = append(os.Environ(), "CGO_ENABLED=1")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, out)
+		}
+		out, _ := exec.Command(ldd, bin).CombinedOutput() // fails for a static binary
+		need := make(map[string]bool)
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || strings.Contains(line, "not a dynamic executable") ||
+				strings.Contains(line, "statically linked") {
+				continue
+			}
+			lib := filepath.Base(fields[0])
+			switch {
+			case strings.HasPrefix(lib, "linux-vdso.so"):
+				// the kernel's
+			case strings.HasPrefix(lib, "ld-linux"), strings.HasPrefix(lib, "libc.so"),
+				strings.HasPrefix(lib, "libresolv.so"), strings.HasPrefix(lib, "libpthread.so"),
+				strings.HasPrefix(lib, "libdl.so"), strings.HasPrefix(lib, "libm.so"),
+				strings.HasPrefix(lib, "librt.so"):
+				need["glibc"] = true
+			default:
+				t.Errorf("the bot links %s, add its package to depends and to this test", lib)
+			}
+		}
+		var want []string
+		for pkg := range need {
+			want = append(want, pkg)
+		}
+		sort.Strings(want)
+		got := pkgbuildArray(pkgbuild, "depends")
+		sort.Strings(got)
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("PKGBUILD depends on %q, the bot links libraries of %q", got, want)
+		}
+	})
+
+	t.Run("makedepends", func(t *testing.T) {
+		makefile, err := os.ReadFile("Makefile")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// what makepkg runs: the PKGBUILD without its makedepends, and make
+		script := regexp.MustCompile(`(?m)^makedepends=.*$`).ReplaceAllString(pkgbuild, "") + string(makefile)
+		for _, cmd := range pkgbuildArray(pkgbuild, "makedepends") {
+			if !regexp.MustCompile(`(^|[\s(])` + regexp.QuoteMeta(cmd) + `\s`).MatchString(script) {
+				t.Errorf("makedepends has %s, but the build never runs it", cmd)
+			}
+		}
+	})
+
+	t.Run("gitignore", func(t *testing.T) {
+		data, err := os.ReadFile("archlinux/.gitignore")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			name := strings.TrimPrefix(strings.TrimSpace(line), "!")
+			if name == strings.TrimSpace(line) || name == "" {
+				continue // not an exception
+			}
+			if _, err := os.Stat(filepath.Join("archlinux", name)); err != nil {
+				t.Errorf("archlinux/.gitignore keeps %s, which doesn't exist", name)
+			}
+		}
+	})
 }
