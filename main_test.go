@@ -1,7 +1,11 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -227,5 +233,74 @@ func TestHelperModulesLoadAlone(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s doesn't load without go.work, run go mod tidy there:\n%s", dir, out)
 		}
+	}
+}
+
+// go.mod promises the code builds with an older Go than 1.20, and before
+// Go 1.20 fmt.Errorf wraps only one %w: with two the error wraps neither,
+// so errors.Is finds neither of them. Go 1.20 and later hide that
+func TestErrorfWrapsOneErrorBeforeGo120(t *testing.T) {
+	gomod, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^go 1\.(\d+)`).FindSubmatch(gomod)
+	if m == nil {
+		t.Fatal("no go version in go.mod")
+	}
+	if minor, _ := strconv.Atoi(string(m[1])); minor >= 20 {
+		t.Skipf("go.mod says go 1.%d, fmt.Errorf wraps every %%w", minor)
+	}
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			// deps is the Makefile's module cache, archlinux holds
+			// makepkg's clone, the go command skips the rest too
+			name := d.Name()
+			if path != "." && (name == "deps" || name == "archlinux" || name == "testdata" ||
+				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Errorf" {
+				return true
+			}
+			if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "fmt" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			format, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			if n := strings.Count(strings.ReplaceAll(format, "%%", ""), "%w"); n > 1 {
+				t.Errorf("%s: fmt.Errorf with %d %%w, go.mod says go 1.%s", fset.Position(call.Pos()), n, m[1])
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

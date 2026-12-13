@@ -104,7 +104,10 @@ func parseZoneInfo(data []byte, target time.Time) (abbrs map[string]int) {
 }
 
 var ErrTZParser = errors.New("parser error")
-var ErrTZOutOfRange = errors.New("value out of range")
+
+// ErrTZOutOfRange is a parser error too, it wraps ErrTZParser: go.mod
+// says go 1.18, and before Go 1.20 fmt.Errorf wraps only one %w
+var ErrTZOutOfRange = fmt.Errorf("%w: value out of range", ErrTZParser)
 
 func parseUTC(in string) (int, error) {
 	var offset int64
@@ -123,7 +126,7 @@ func parseUTC(in string) (int, error) {
 				return 0, fmt.Errorf("%w: invalid format", ErrTZParser)
 			}
 			if hours >= math.MaxInt64/int64(time.Second)/3600 {
-				return 0, fmt.Errorf("%w: %w", ErrTZParser, ErrTZOutOfRange)
+				return 0, ErrTZOutOfRange
 			}
 			if i%2 == 0 {
 				offset += hours * 3600
@@ -144,7 +147,7 @@ func parseUTC(in string) (int, error) {
 			return int(offset), nil
 		}
 		if errors.Is(err, strconv.ErrRange) {
-			return 0, fmt.Errorf("%w: %w", ErrTZParser, ErrTZOutOfRange)
+			return 0, ErrTZOutOfRange
 		}
 	}
 	formatsShort := []string{
@@ -161,7 +164,7 @@ func parseUTC(in string) (int, error) {
 				return 0, fmt.Errorf("%w: invalid format", ErrTZParser)
 			}
 			if hours >= math.MaxInt64/int64(time.Second)/3600 {
-				return 0, fmt.Errorf("%w: %w", ErrTZParser, ErrTZOutOfRange)
+				return 0, ErrTZOutOfRange
 			}
 			if i%2 == 0 {
 				offset += hours * 3600
@@ -180,7 +183,7 @@ func parseUTC(in string) (int, error) {
 			return int(offset), nil
 		}
 		if errors.Is(err, strconv.ErrRange) {
-			return 0, fmt.Errorf("%w: %w", ErrTZParser, ErrTZOutOfRange)
+			return 0, ErrTZOutOfRange
 		}
 	}
 	return 0, fmt.Errorf("zone not found")
