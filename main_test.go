@@ -6,6 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -198,4 +201,31 @@ func TestDialers(t *testing.T) {
 		t.Errorf("connected from %s, want 127.0.0.1", ip)
 	}
 	c.Close()
+}
+
+// The helper tools under utils are modules of their own. Built through
+// go.work they get the bot's dependencies, so their go.mod and go.sum go
+// stale unnoticed when the bot's change: check they still load alone
+func TestHelperModulesLoadAlone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads every helper module with the go command")
+	}
+	gocmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go command")
+	}
+	mods, err := filepath.Glob("utils/*/go.mod")
+	if err != nil || len(mods) == 0 {
+		t.Fatalf("no helper modules found: %v", err)
+	}
+	for _, mod := range mods {
+		dir := filepath.Dir(mod)
+		cmd := exec.Command(gocmd, "list", "-deps", "-test", "./...")
+		cmd.Dir = dir
+		// read-only, so a stale go.mod fails instead of being rewritten
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s doesn't load without go.work, run go mod tidy there:\n%s", dir, out)
+		}
+	}
 }
