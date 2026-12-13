@@ -286,10 +286,11 @@ func checkNominatim(server string) error {
 // may take, the TLS handshake included
 const dialTimeout = 30 * time.Second
 
-// dialers returns the dial functions for a bot, with a timeout on every
-// path. Without one kittybot falls back to tls.Dial, which waits forever
-// on a server that never answers the TLS handshake, and the bot never
-// gets to reconnect. With bind it connects from that address
+// dialers returns the dial functions for a bot. With bind it connects from
+// that address, with noCheck it doesn't verify the server's certificate.
+// kittybot puts no time limit on dial functions it is given, so these
+// time out on every path: a server that never answers the TLS handshake
+// would otherwise keep the bot waiting forever, never reconnecting
 func dialers(bind string, noCheck bool, timeout time.Duration) (nyb.DialFunc, nyb.TLSDialFunc, error) {
 	dialer := &net.Dialer{
 		Timeout:   timeout,
