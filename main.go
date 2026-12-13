@@ -136,28 +136,10 @@ func main() {
 	}
 	var bots []*nyb.Settings
 	for _, c := range c {
-		// Dial with a timeout on every path. Without one kittybot falls back
-		// to tls.Dial, which waits forever on a server that never answers
-		// the TLS handshake, and the bot never gets to reconnect
-		dialer := &net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}
-		if c.Bind != "" {
-			localAddr, err := net.ResolveIPAddr("ip", c.Bind)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "BINDHOST:", err)
-				os.Exit(1)
-			}
-			// resolve the server on every dial, try all of its addresses
-			// that match the bind address family
-			dialer.LocalAddr = &net.TCPAddr{IP: localAddr.IP}
-		}
-		tlsSettings := &tls.Config{InsecureSkipVerify: c.NoCheck}
-		customDial := dialer.Dial
-		// the timeout covers the connection and the TLS handshake together
-		customTLSDial := func(network string, addr string, _ *tls.Config) (*tls.Conn, error) {
-			return tls.DialWithDialer(dialer, network, addr, tlsSettings)
+		customDial, customTLSDial, err := dialers(c.Bind, c.NoCheck, dialTimeout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "BINDHOST:", err)
+			os.Exit(1)
 		}
 		bots = append(bots,
 			nyb.New(
@@ -280,4 +262,34 @@ func checkPrefix(prefix string) error {
 		return fmt.Errorf("error: prefix must be non-alphanumeric")
 	}
 	return nil
+}
+
+// dialTimeout is how long connecting to the IRC server
+// may take, the TLS handshake included
+const dialTimeout = 30 * time.Second
+
+// dialers returns the dial functions for a bot, with a timeout on every
+// path. Without one kittybot falls back to tls.Dial, which waits forever
+// on a server that never answers the TLS handshake, and the bot never
+// gets to reconnect. With bind it connects from that address
+func dialers(bind string, noCheck bool, timeout time.Duration) (nyb.DialFunc, nyb.TLSDialFunc, error) {
+	dialer := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 30 * time.Second,
+	}
+	if bind != "" {
+		localAddr, err := net.ResolveIPAddr("ip", bind)
+		if err != nil {
+			return nil, nil, err
+		}
+		// resolve the server on every dial, try all of its addresses
+		// that match the bind address family
+		dialer.LocalAddr = &net.TCPAddr{IP: localAddr.IP}
+	}
+	tlsSettings := &tls.Config{InsecureSkipVerify: noCheck}
+	// the timeout covers the connection and the TLS handshake together
+	tlsDial := func(network string, addr string, _ *tls.Config) (*tls.Conn, error) {
+		return tls.DialWithDialer(dialer, network, addr, tlsSettings)
+	}
+	return dialer.Dial, tlsDial, nil
 }

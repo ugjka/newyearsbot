@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -60,10 +61,14 @@ func TestNominatimUnmarshal(t *testing.T) {
 	}
 }
 
-// resetNominatimLimiter clears the Nominatim rate limiter and backoff
-// before a test and again after it, so tests don't see each other's pauses
-func resetNominatimLimiter(t *testing.T) {
+// resetNominatim clears the Nominatim cache, rate limiter and backoff
+// before a test and again after it, so tests don't see each other's
+// cached places and pauses
+func resetNominatim(t *testing.T) {
 	reset := func() {
+		nominatim.Lock()
+		nominatim.cache = make(map[string]NominatimResults)
+		nominatim.Unlock()
 		nominatim.limitMu.Lock()
 		defer nominatim.limitMu.Unlock()
 		nominatim.last = time.Time{}
@@ -84,7 +89,7 @@ func nominatimBackoffState() (failures int, left time.Duration) {
 // Results of requests that were on their way when the last failure was
 // counted neither count as another failure nor end the run of failures
 func TestNominatimStaleResults(t *testing.T) {
-	resetNominatimLimiter(t)
+	resetNominatim(t)
 	old := time.Now().Add(-time.Minute) // sent before any failure below
 	// sent after the last failure counted
 	fresh := func() time.Time { return nominatim.failedAt.Add(time.Millisecond) }
@@ -127,7 +132,7 @@ func TestNominatimStaleResults(t *testing.T) {
 // Requests on their way together that fail together are one failure,
 // not one more each that doubles the pause every time
 func TestNominatimInFlightFailures(t *testing.T) {
-	resetNominatimLimiter(t)
+	resetNominatim(t)
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,5 +176,52 @@ func TestNominatimInFlightFailures(t *testing.T) {
 	}
 	if left <= 0 || left > nominatimBackoffStart {
 		t.Errorf("%s of pause left, want at most %s", left, nominatimBackoffStart)
+	}
+}
+
+// A query waits at most maxWait for its turn, with a longer queue
+// it gets errNominatimBusy without taking a slot or sending a request
+func TestNominatimWaitCap(t *testing.T) {
+	resetNominatim(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for i, want := range []time.Duration{0, nominatimInterval, 2 * nominatimInterval} {
+		wait, err := nominatimReserve(deadline)
+		if err != nil {
+			t.Fatalf("slot %d: %v", i, err)
+		}
+		if wait > want || wait < want-time.Second {
+			t.Errorf("slot %d: wait %s, want %s", i, wait, want)
+		}
+	}
+	// the next slot is 6s away, past the deadline
+	if _, err := nominatimReserve(deadline); err != errNominatimBusy {
+		t.Fatalf("slot past the deadline: %v, want errNominatimBusy", err)
+	}
+	// the refused query took no slot, the next one gets the 6s slot
+	wait, err := nominatimReserve(time.Now().Add(time.Minute))
+	if err != nil || wait > 3*nominatimInterval || wait < 3*nominatimInterval-time.Second {
+		t.Errorf("slot after a refused one: wait %s, %v, want %s", wait, err, 3*nominatimInterval)
+	}
+
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	// a queue 30s long
+	nominatim.limitMu.Lock()
+	nominatim.last = time.Now().Add(30 * time.Second)
+	nominatim.limitMu.Unlock()
+	start := time.Now()
+	_, fetched, err := nominatimFetch("", srv.URL, "", "", "wait cap", nominatimMaxWait)
+	if err != errNominatimBusy || fetched {
+		t.Errorf("long queue: fetched %v, %v, want errNominatimBusy", fetched, err)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Errorf("waited %s before giving up", waited)
+	}
+	if n := atomic.LoadInt32(&hits); n != 0 {
+		t.Errorf("%d requests sent", n)
 	}
 }

@@ -1,0 +1,350 @@
+package nyb
+
+import (
+	"bufio"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	log "gopkg.in/inconshreveable/log15.v2"
+)
+
+const testChannel = "#test"
+
+// fakeIRC is a minimal IRC server for one test bot: it welcomes the bot,
+// confirms its JOINs and passes on what the bot says in testChannel
+type fakeIRC struct {
+	l      net.Listener
+	joined chan net.Conn // a connection, once the bot has joined
+	msgs   chan string   // what the bot said in testChannel
+}
+
+func newFakeIRC(t *testing.T) *fakeIRC {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &fakeIRC{l: l, joined: make(chan net.Conn, 4), msgs: make(chan string, 1000)}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(c)
+		}
+	}()
+	t.Cleanup(func() { l.Close() })
+	return s
+}
+
+func (s *fakeIRC) serve(c net.Conn) {
+	defer c.Close()
+	var nick string
+	sc := bufio.NewScanner(c)
+	for sc.Scan() {
+		f := strings.SplitN(sc.Text(), " ", 3)
+		switch {
+		case f[0] == "NICK" && len(f) > 1:
+			nick = strings.TrimPrefix(f[1], ":")
+			fmt.Fprintf(c, ":irc.test 001 %s :Welcome\r\n", nick)
+		case f[0] == "JOIN" && len(f) > 1:
+			fmt.Fprintf(c, ":%s!~bot@test JOIN %s\r\n", nick, f[1])
+			s.joined <- c
+		case f[0] == "PING" && len(f) > 1:
+			fmt.Fprintf(c, "PONG %s\r\n", f[1])
+		case f[0] == "PRIVMSG" && len(f) > 2 && f[1] == testChannel:
+			s.msgs <- strings.TrimPrefix(f[2], ":")
+		}
+	}
+}
+
+// waitJoined returns the bot's connection once it has joined
+func (s *fakeIRC) waitJoined(t *testing.T) net.Conn {
+	t.Helper()
+	select {
+	case c := <-s.joined:
+		return c
+	case <-time.After(10 * time.Second):
+		t.Fatal("the bot didn't join")
+		return nil
+	}
+}
+
+// say sends text to testChannel as nick
+func say(c net.Conn, nick, text string) {
+	fmt.Fprintf(c, ":%s!~user@test PRIVMSG %s :%s\r\n", nick, testChannel, text)
+}
+
+// waitFor waits up to d for the bot to say something that contains
+// want in testChannel, and returns what it said until then
+func (s *fakeIRC) waitFor(t *testing.T, want string, d time.Duration) (said []string, ok bool) {
+	t.Helper()
+	timeout := time.After(d)
+	for {
+		select {
+		case m := <-s.msgs:
+			said = append(said, m)
+			if strings.Contains(m, want) {
+				return said, true
+			}
+		case <-timeout:
+			return said, false
+		}
+	}
+}
+
+// testDial connects like net.Dial, but the conn isn't a *net.TCPConn,
+// so kittybot doesn't open its session handover socket for test bots
+func testDial(network, addr string) (net.Conn, error) {
+	c, err := net.Dial(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return struct{ net.Conn }{c}, nil
+}
+
+// newTestBot makes a bot for srv that logs nothing
+func newTestBot(srv *fakeIRC, nominatimURL string, limit bool) *Settings {
+	bot := New(&Settings{
+		Nick:      "nybtest",
+		Channels:  []string{testChannel},
+		Server:    srv.l.Addr().String(),
+		Prefix:    "!",
+		Email:     "bot@example.org",
+		Nominatim: nominatimURL,
+		Limit:     limit,
+		Dial:      testDial,
+	})
+	bot.irc.Logger.SetHandler(log.DiscardHandler())
+	return bot
+}
+
+// runBot connects bot with its command triggers, but without Start's
+// countdown loop, and waits until it has joined. The bot disconnects
+// when the test ends
+func runBot(t *testing.T, bot *Settings, srv *fakeIRC) net.Conn {
+	t.Helper()
+	bot.mu.Lock()
+	bot.target = time.Date(now().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC)
+	bot.mu.Unlock()
+	if err := bot.decodeZones(Zones); err != nil {
+		t.Fatal(err)
+	}
+	bot.setPending()
+	bot.addTriggers()
+	done := make(chan struct{})
+	go func() {
+		bot.irc.Run()
+		close(done)
+	}()
+	t.Cleanup(func() {
+		bot.irc.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the bot didn't disconnect")
+		}
+	})
+	return srv.waitJoined(t)
+}
+
+// fakeNominatim finds no place for any query, so the bot answers
+// errNoPlace without a slow first timezone lookup (18s with -race).
+// A query for hold waits until release is called
+func fakeNominatim(t *testing.T, hold string) (url string, arrived chan string, release func()) {
+	arrived = make(chan string, 100)
+	held := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(held) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		arrived <- q
+		if q == hold {
+			<-held
+		}
+		fmt.Fprint(w, "[]")
+	}))
+	t.Cleanup(func() {
+		release()
+		srv.Close()
+	})
+	return srv.URL, arrived, release
+}
+
+// Start waits for the bot to join through JoinedChan. The Joined field it
+// used to read is replaced at the end of every session, a data race when
+// the session drops: run with -race to catch it
+func TestStartWhileSessionDrops(t *testing.T) {
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, "", false)
+	// Wait for kittybot's log line, not with JoinedChan: its reads of the
+	// field would push Start's read out of the race detector's memory
+	disconnected := make(chan struct{}, 1)
+	bot.irc.Logger.SetHandler(log.FuncHandler(func(r *log.Record) error {
+		if r.Msg == "disconnected" {
+			select {
+			case disconnected <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	}))
+	go bot.Start() // keeps running after the test, nothing else can stop it
+	c := srv.waitJoined(t)
+	c.Close() // the server drops the bot, Run replaces Joined
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bot didn't notice the server dropped it")
+	}
+}
+
+// waitInChannels waits until the bot is in its channels, or out of them
+func waitInChannels(t *testing.T, bot *Settings, in bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case <-bot.irc.JoinedChan():
+			if in {
+				return
+			}
+		default:
+			if !in {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the bot isn't joined=%v after 5s", in)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Announcements sent while the bot is disconnected are dropped by
+// kittybot, warnIfOffline makes that show in the log
+func TestWarnIfOffline(t *testing.T) {
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, "", false)
+	var mu sync.Mutex
+	var warnings []string
+	bot.irc.Logger.SetHandler(log.FuncHandler(func(r *log.Record) error {
+		if r.Lvl == log.LvlWarn {
+			mu.Lock()
+			warnings = append(warnings, r.Msg)
+			mu.Unlock()
+		}
+		return nil
+	}))
+	check := func(when, what, want string) {
+		t.Helper()
+		mu.Lock()
+		warnings = nil
+		mu.Unlock()
+		bot.warnIfOffline(what)
+		mu.Lock()
+		defer mu.Unlock()
+		got := strings.Join(warnings, "; ")
+		if got != want {
+			t.Errorf("%s: warnings %q, want %q", when, got, want)
+		}
+	}
+
+	check("before connecting", "zone pending: 14.00",
+		"Not connected, announcement lost (zone pending: 14.00)")
+	c := runBot(t, bot, srv)
+	waitInChannels(t, bot, true)
+	check("joined", "announcing zone: 14.00", "")
+	c.Close()
+	waitInChannels(t, bot, false)
+	check("after the server dropped the bot", "all zones finished",
+		"Not connected, announcement lost (all zones finished)")
+}
+
+// One place lookup at a time per nick, so nobody can fill the
+// Nominatim queue alone, but other nicks still get theirs
+func TestOneLookupPerNick(t *testing.T) {
+	resetNominatim(t)
+	url, arrived, release := fakeNominatim(t, "slow place")
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, url, false)
+	c := runBot(t, bot, srv)
+
+	say(c, "alice", "!hny slow place")
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("alice's lookup didn't reach Nominatim")
+	}
+	say(c, "Alice", "!time other place") // the same nick in other case
+	if said, ok := srv.waitFor(t, errLookupPending.Error(), 3*time.Second); !ok {
+		t.Fatalf("alice's second place wasn't refused, the bot said %q", said)
+	}
+	// alice's lookup is still held, so this answer is bob's
+	say(c, "bob", "!hny bob place")
+	if said, ok := srv.waitFor(t, errNoPlace.Error(), nominatimInterval+5*time.Second); !ok {
+		t.Fatalf("bob didn't get an answer while alice waited, the bot said %q", said)
+	}
+	release()
+	if said, ok := srv.waitFor(t, errNoPlace.Error(), 5*time.Second); !ok {
+		t.Fatalf("alice didn't get her answer, the bot said %q", said)
+	}
+	// alice's lookup is done, she can ask again (bob's place is cached)
+	say(c, "alice", "!hny bob place")
+	if said, ok := srv.waitFor(t, errNoPlace.Error(), 3*time.Second); !ok {
+		t.Fatalf("alice can't ask after her lookup ended, the bot said %q", said)
+	}
+	select {
+	case q := <-arrived:
+		if q != "bob place" {
+			t.Errorf("Nominatim got %q, alice's second place should never be looked up", q)
+		}
+	default:
+	}
+	select {
+	case q := <-arrived:
+		t.Errorf("Nominatim got %q too", q)
+	default:
+	}
+}
+
+// An answer that took a Nominatim request gets through even when other
+// replies have used up kittybot's reply limit
+func TestFetchedAnswerSkipsReplyLimit(t *testing.T) {
+	resetNominatim(t)
+	url, _, _ := fakeNominatim(t, "")
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, url, true)
+	c := runBot(t, bot, srv)
+
+	// carol keeps the reply limit used up
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+				say(c, "carol", "!next")
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		wg.Wait()
+	}()
+	time.Sleep(500 * time.Millisecond)
+	say(c, "bob", "!hny bob city")
+	if said, ok := srv.waitFor(t, errNoPlace.Error(), 5*time.Second); !ok {
+		t.Fatalf("bob's answer was dropped, the bot said %d other things", len(said))
+	}
+}
