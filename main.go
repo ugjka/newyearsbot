@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -232,8 +233,8 @@ func check(c config) error {
 		if err := checkPrefix(c.Prefix); err != nil {
 			return err
 		}
-		if c.Nominatim == "" {
-			return fmt.Errorf("error: no nominatim server provided")
+		if err := checkNominatim(c.Nominatim); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -260,6 +261,23 @@ func checkPrefix(prefix string) error {
 	// some symbols have a lowercase form too, like Ⓐ and Ⅻ
 	if strings.ToLower(prefix) != prefix {
 		return fmt.Errorf("error: prefix must be non-alphanumeric")
+	}
+	return nil
+}
+
+// checkNominatim makes sure requests can be sent to the Nominatim server:
+// the bot adds "/search?" and the query to it, so it must be an http or
+// https URL with a host, and without a query or fragment of its own
+func checkNominatim(server string) error {
+	if server == "" {
+		return fmt.Errorf("error: no nominatim server provided")
+	}
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("error: nominatim server must be an http or https URL, like %s", SET_NOMINATIM_SERVER)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("error: nominatim server URL must not have a query or fragment")
 	}
 	return nil
 }

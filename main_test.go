@@ -41,8 +41,8 @@ func TestCheckPrefix(t *testing.T) {
 	}
 }
 
-func TestCheckUsesCheckPrefix(t *testing.T) {
-	conf := config{{
+func TestCheckUsesSubchecks(t *testing.T) {
+	valid := config{{
 		Nick:      "nybot",
 		Channels:  []string{"#test"},
 		Server:    "irc.example.org:6697",
@@ -50,12 +50,70 @@ func TestCheckUsesCheckPrefix(t *testing.T) {
 		Prefix:    "!",
 		Nominatim: "https://nominatim.example.org",
 	}}
-	if err := check(conf); err != nil {
+	if err := check(valid); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
+	conf := append(config(nil), valid...)
 	conf[0].Prefix = "É"
 	if err := check(conf); err == nil {
-		t.Fatal("config with prefix É accepted")
+		t.Error("config with prefix É accepted")
+	}
+	conf = append(config(nil), valid...)
+	conf[0].Nominatim = "nominatim.example.org"
+	if err := check(conf); err == nil {
+		t.Error("config with a nominatim server without http(s):// accepted")
+	}
+}
+
+func TestCheckNominatim(t *testing.T) {
+	paths := make(chan string, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	good := []string{
+		SET_NOMINATIM_SERVER,
+		srv.URL,
+		srv.URL + "/",
+		srv.URL + "/nominatim", // self-hosted under a path
+		"HTTP://" + host,
+	}
+	bad := []string{
+		"",
+		"nominatim.openstreetmap.org", // no scheme
+		host,                          // host:port, no scheme
+		"ftp://" + host,
+		"https://",
+		"https://:8080",
+		"https:///search",
+		srv.URL + "/?key=x",
+		srv.URL + "/?",
+		srv.URL + "/#x",
+		"https://bad host",
+	}
+	for _, server := range good {
+		if err := checkNominatim(server); err != nil {
+			t.Errorf("%q rejected: %v", server, err)
+		}
+	}
+	for _, server := range bad {
+		if err := checkNominatim(server); err == nil {
+			t.Errorf("%q accepted", server)
+		}
+	}
+	// the accepted local servers get requests the way the bot sends them
+	for _, server := range good[1:] {
+		resp, err := http.Get(server + "/search?q=riga")
+		if err != nil {
+			t.Errorf("%q accepted, but a request to it fails: %v", server, err)
+			continue
+		}
+		resp.Body.Close()
+		if path := <-paths; !strings.HasSuffix(path, "/search") {
+			t.Errorf("%q accepted, but the server got a request for %q", server, path)
+		}
 	}
 }
 
