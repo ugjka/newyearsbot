@@ -283,8 +283,10 @@ var nominatim = struct {
 	http.Client
 	limitMu sync.Mutex
 	last    time.Time
-	// failed requests in a row, lookups pause until pausedUntil
+	// failed requests in a row, the last one counted at failedAt,
+	// lookups pause until pausedUntil
 	failures    int
+	failedAt    time.Time
 	pausedUntil time.Time
 }{
 	cache:  make(map[string]NominatimResults),
@@ -317,16 +319,30 @@ func nominatimPaused() bool {
 	return time.Now().Before(nominatim.pausedUntil)
 }
 
-// nominatimFailed pauses lookups after a refused or failed request,
-// longer with every failure in a row, or as long as the server asks
-// with Retry-After, and returns how long the pause is
-func nominatimFailed(retryAfter time.Duration) time.Duration {
+// staleResult reports whether a request sent at sent was already on its
+// way when the last failure was counted, its result says nothing new.
+// Call with limitMu held
+func staleResult(sent time.Time) bool {
+	return sent.Before(nominatim.failedAt)
+}
+
+// nominatimFailed pauses lookups after a refused or failed request
+// sent at sent, longer with every failure in a row, or as long as the
+// server asks with Retry-After, and returns how long the pause is.
+// A request that was on its way when the last failure was counted
+// failed in the same trouble, it doesn't count as one more
+func nominatimFailed(sent time.Time, retryAfter time.Duration) time.Duration {
 	nominatim.limitMu.Lock()
 	defer nominatim.limitMu.Unlock()
-	nominatim.failures++
-	pause := nominatimMaxBackoff
-	if n := nominatim.failures - 1; n < 16 {
-		pause = nominatimBackoffStart << n
+	now := time.Now()
+	var pause time.Duration
+	if !staleResult(sent) {
+		nominatim.failures++
+		nominatim.failedAt = now
+		pause = nominatimMaxBackoff
+		if n := nominatim.failures - 1; n < 16 {
+			pause = nominatimBackoffStart << n
+		}
 	}
 	if retryAfter > pause {
 		pause = retryAfter
@@ -334,22 +350,24 @@ func nominatimFailed(retryAfter time.Duration) time.Duration {
 	if pause > nominatimMaxBackoff {
 		pause = nominatimMaxBackoff
 	}
-	until := time.Now().Add(pause)
-	if until.After(nominatim.pausedUntil) {
+	if until := now.Add(pause); until.After(nominatim.pausedUntil) {
 		nominatim.pausedUntil = until
 	}
 	// the next slot is nominatimInterval after last
-	if last := until.Add(-nominatimInterval); last.After(nominatim.last) {
+	if last := nominatim.pausedUntil.Add(-nominatimInterval); last.After(nominatim.last) {
 		nominatim.last = last
 	}
-	return pause
+	return nominatim.pausedUntil.Sub(now).Round(time.Second)
 }
 
-// nominatimOK ends a run of failures
-func nominatimOK() {
+// nominatimOK ends a run of failures, unless the request
+// was on its way when the last failure was counted
+func nominatimOK(sent time.Time) {
 	nominatim.limitMu.Lock()
 	defer nominatim.limitMu.Unlock()
-	nominatim.failures = 0
+	if !staleResult(sent) {
+		nominatim.failures = 0
+	}
 }
 
 // retryAfter reads a Retry-After header, in seconds or as a date
@@ -433,21 +451,22 @@ func nominatimFetch(email, server, country, city, query string, maxWait time.Dur
 	}
 	req.Header.Set("User-Agent", userAgent)
 	fetched = true
+	sent := time.Now()
 	resp, err := nominatim.Do(req)
 	if err != nil {
-		pause := nominatimFailed(0)
+		pause := nominatimFailed(sent, 0)
 		return nil, true, fmt.Errorf("%w, pausing lookups for %s", err, pause)
 	}
 	defer resp.Body.Close()
 	switch code := resp.StatusCode; {
 	case code == http.StatusTooManyRequests || code == http.StatusForbidden || code >= 500:
 		// rate limited, blocked or the server is in trouble: back off
-		pause := nominatimFailed(retryAfter(resp.Header))
+		pause := nominatimFailed(sent, retryAfter(resp.Header))
 		return nil, true, fmt.Errorf("status: %d, pausing lookups for %s", code, pause)
 	case code != http.StatusOK:
 		return nil, true, fmt.Errorf("status: %d", code)
 	}
-	nominatimOK()
+	nominatimOK(sent)
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return
