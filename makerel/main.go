@@ -30,39 +30,40 @@ import (
 	"os/exec"
 )
 
-func main() {
-	targets := []struct {
-		os   string
-		arch []string
-	}{
-		{"linux",
-			[]string{
-				"386",
-				"amd64",
-				"arm",
-				"arm64",
-				"loong64",
-				"mips",
-				"mips64",
-				"mips64le",
-				"mipsle",
-				"ppc64",
-				"ppc64le",
-				"riscv64",
-				"s390x",
-			},
+// targets are the release builds
+var targets = []struct {
+	os   string
+	arch []string
+}{
+	{"linux",
+		[]string{
+			"386",
+			"amd64",
+			"arm",
+			"arm64",
+			"loong64",
+			"mips",
+			"mips64",
+			"mips64le",
+			"mipsle",
+			"ppc64",
+			"ppc64le",
+			"riscv64",
+			"s390x",
 		},
-		{"solaris", []string{"amd64"}},
-		{"dragonfly", []string{"amd64"}},
-		{"darwin", []string{"arm64", "amd64"}},
-		{"plan9", []string{"386", "amd64", "arm"}},
-		{"android", []string{"arm64"}},
-		{"netbsd", []string{"386", "amd64", "arm", "arm64"}},
-		{"openbsd", []string{"386", "amd64", "arm", "arm64"}},
-		{"windows", []string{"386", "amd64", "arm", "arm64"}},
-		{"freebsd", []string{"386", "amd64", "arm", "arm64", "riscv64"}},
-	}
+	},
+	{"solaris", []string{"amd64"}},
+	{"dragonfly", []string{"amd64"}},
+	{"darwin", []string{"arm64", "amd64"}},
+	{"plan9", []string{"386", "amd64", "arm"}},
+	{"android", []string{"arm64"}},
+	{"netbsd", []string{"386", "amd64", "arm", "arm64"}},
+	{"openbsd", []string{"386", "amd64", "arm", "arm64"}},
+	{"windows", []string{"386", "amd64", "arm64"}},
+	{"freebsd", []string{"386", "amd64", "arm", "arm64", "riscv64"}},
+}
 
+func main() {
 	for _, t := range targets {
 		for _, arch := range t.arch {
 			build := exec.Command("go", "build")
@@ -73,12 +74,11 @@ func main() {
 			if err := build.Run(); err != nil {
 				panic(err)
 			}
-			zip := exec.Command("zip", "")
 			exe := "newyearsbot"
 			if t.os == "windows" {
 				exe = "newyearsbot.exe"
 			}
-			zip.Args = []string{"-1", fmt.Sprintf("newyearsbot_%s_%s.zip", t.os, arch), exe, "LICENSE", "README.md"}
+			zip := zipCommand(fmt.Sprintf("newyearsbot_%s_%s.zip", t.os, arch), exe)
 			if err := zip.Run(); err != nil {
 				panic(err)
 			}
@@ -87,4 +87,10 @@ func main() {
 			}
 		}
 	}
+}
+
+// zipCommand packs exe with the license and the readme into archive,
+// compressing fast (-1)
+func zipCommand(archive, exe string) *exec.Cmd {
+	return exec.Command("zip", "-1", archive, exe, "LICENSE", "README.md")
 }
