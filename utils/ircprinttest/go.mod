@@ -5,7 +5,7 @@ go 1.18
 replace github.com/ugjka/newyearsbot => ../../
 
 require (
-	github.com/ugjka/kittybot v0.0.70
+	github.com/ugjka/kittybot v0.0.71
 	github.com/ugjka/newyearsbot v0.0.0-20240220183636-60f85109bc95
 	gopkg.in/inconshreveable/log15.v2 v2.16.0
 )

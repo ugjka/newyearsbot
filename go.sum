@@ -16,8 +16,8 @@ github.com/ugjka/go-tz/v2 v2.2.10 h1:T3xsnJHutMzMP7t4m+qTOXF+x2cJHnta47/eLub74bM
 github.com/ugjka/go-tz/v2 v2.2.10/go.mod h1:Jh35OKbERtwjZLWDZ2KgjD+bm5hb9Lx8nVD9Mv9NVzs=
 github.com/ugjka/ircmsg v0.0.4 h1:nrv1d/n7E85DSDzIkdW045knP3pA2kAGMQKwSYpNCno=
 github.com/ugjka/ircmsg v0.0.4/go.mod h1:aAhyU2onRMc8CvDO4QDK/0VMKQBh4riIt2GnwupgTlE=
-github.com/ugjka/kittybot v0.0.70 h1:MT0UYm7L4bWsHhd6py96CanvMg75rQJrbDHob3zSzDs=
-github.com/ugjka/kittybot v0.0.70/go.mod h1:zRWhyI6dYDBGnNaR2P//3ABiiSwncEMxTLzv7VUnf2w=
+github.com/ugjka/kittybot v0.0.71 h1:T3nlCfC0LuyfSKQIbD18/u4w5SfFAVAowhMpd2/HNh4=
+github.com/ugjka/kittybot v0.0.71/go.mod h1:zRWhyI6dYDBGnNaR2P//3ABiiSwncEMxTLzv7VUnf2w=
 golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 golang.org/x/sys v0.29.0 h1:TPYlXGxvx1MGTn2GiZDhnjPA9wZzZeGKHHmKhHYvgaU=
 golang.org/x/sys v0.29.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
