@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -43,15 +44,25 @@ func main() {
 		}
 		tz.LoadGeoJSON(f)
 	}
-	scanner := bufio.NewScanner(os.Stdin)
+	if err := run(os.Stdin, os.Stdout, locationInfo); err != nil {
+		fmt.Fprintln(os.Stderr, "reading stdin:", err)
+		os.Exit(1)
+	}
+}
+
+// run looks up every line from in and prints the results to out.
+// It returns the error that stopped it reading in, if any
+func run(in io.Reader, out io.Writer, lookup func(string) (string, error)) error {
+	scanner := bufio.NewScanner(in)
 	for scanner.Scan() {
-		result, err := locationInfo(scanner.Text())
+		result, err := lookup(scanner.Text())
 		if err == nil {
-			fmt.Printf("%s\n", result)
+			fmt.Fprintf(out, "%s\n", result)
 		} else {
-			fmt.Printf("%s, Error: %s\n", scanner.Text(), err)
+			fmt.Fprintf(out, "%s, Error: %s\n", scanner.Text(), err)
 		}
 	}
+	return scanner.Err()
 }
 
 func locationInfo(location string) (string, error) {
@@ -69,7 +80,7 @@ func locationInfo(location string) (string, error) {
 	}
 	now := time.Now()
 	tzid, err := tz.GetZone(point)
-	lookup := time.Now().Sub(now)
+	lookup := time.Since(now)
 	if err != nil {
 		return "", err
 	}
