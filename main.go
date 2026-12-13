@@ -8,7 +8,10 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/badoux/checkmail"
 	"github.com/fatih/color"
@@ -244,16 +247,37 @@ func check(c config) error {
 		if !serverReg.MatchString(c.Server) {
 			return fmt.Errorf("error: invalid irc server address")
 		}
-		if c.Prefix == "" {
-			return fmt.Errorf("error: no command prefix defined")
-		}
-		prefixReg := regexp.MustCompile(`^\W+$`)
-		if !prefixReg.MatchString(c.Prefix) {
-			return fmt.Errorf("error: prefix must be non-alphanumeric")
+		if err := checkPrefix(c.Prefix); err != nil {
+			return err
 		}
 		if c.Nominatim == "" {
 			return fmt.Errorf("error: no nominatim server provided")
 		}
+	}
+	return nil
+}
+
+// checkPrefix makes sure the prefix is non-alphanumeric in any script
+// and that commands with it can match: messages are lowercased and
+// their whitespace squeezed before they are matched against the prefix
+func checkPrefix(prefix string) error {
+	if prefix == "" {
+		return fmt.Errorf("error: no command prefix defined")
+	}
+	if !utf8.ValidString(prefix) {
+		return fmt.Errorf("error: prefix is not valid UTF-8")
+	}
+	for _, r := range prefix {
+		if unicode.IsSpace(r) {
+			return fmt.Errorf("error: prefix must not contain spaces")
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			return fmt.Errorf("error: prefix must be non-alphanumeric")
+		}
+	}
+	// some symbols have a lowercase form too, like Ⓐ and Ⅻ
+	if strings.ToLower(prefix) != prefix {
+		return fmt.Errorf("error: prefix must be non-alphanumeric")
 	}
 	return nil
 }
