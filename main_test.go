@@ -304,3 +304,47 @@ func TestErrorfWrapsOneErrorBeforeGo120(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Windows and Plan 9 have no time zone database Go can read, so place
+// lookups there need the embedded one: without it every !time and !hny
+// for a place answers "couldn't get timezone for that location".
+// Everywhere else the bot uses the system's and doesn't carry a copy
+func TestEmbedsTZDataOnlyWhereNeeded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("lists the bot's dependencies with the go command")
+	}
+	gocmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go command")
+	}
+	for goos, want := range map[string]bool{
+		"windows": true,
+		"plan9":   true,
+		"linux":   false,
+		"darwin":  false,
+		"freebsd": false,
+	} {
+		cmd := exec.Command(gocmd, "list", "-deps", "-f", "{{.ImportPath}}", ".")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=amd64")
+		out, err := cmd.Output()
+		if err != nil {
+			var stderr []byte
+			if ee, ok := err.(*exec.ExitError); ok {
+				stderr = ee.Stderr
+			}
+			t.Fatalf("%s: go list: %v\n%s", goos, err, stderr)
+		}
+		embeds := false
+		for _, pkg := range strings.Fields(string(out)) {
+			if pkg == "time/tzdata" {
+				embeds = true
+			}
+		}
+		switch {
+		case want && !embeds:
+			t.Errorf("the %s build doesn't embed time/tzdata, place lookups fail there", goos)
+		case !want && embeds:
+			t.Errorf("the %s build embeds time/tzdata, it should use the system's", goos)
+		}
+	}
+}
