@@ -62,6 +62,9 @@ func (s *fakeIRC) serve(c net.Conn) {
 			s.msgs <- strings.TrimPrefix(f[2], ":")
 		}
 	}
+	// The loop ends when either side closes the connection, which the
+	// tests do on purpose, so a read error here is expected
+	_ = sc.Err()
 }
 
 // waitJoined returns the bot's connection once it has joined
