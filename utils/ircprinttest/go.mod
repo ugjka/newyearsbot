@@ -5,7 +5,7 @@ go 1.18
 replace github.com/ugjka/newyearsbot => ../../
 
 require (
-	github.com/ugjka/kittybot v0.0.71
+	github.com/ugjka/kittybot v0.0.72
 	github.com/ugjka/newyearsbot v0.0.0-20240220183636-60f85109bc95
 	gopkg.in/inconshreveable/log15.v2 v2.16.0
 )
@@ -17,7 +17,7 @@ require (
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ugjka/go-tz/v2 v2.2.10 // indirect
-	github.com/ugjka/ircmsg v0.0.4 // indirect
+	github.com/ugjka/ircmsg v0.0.5 // indirect
 	golang.org/x/sys v0.29.0 // indirect
 	golang.org/x/term v0.28.0 // indirect
 )

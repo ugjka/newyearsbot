@@ -7,8 +7,10 @@ github.com/mattn/go-colorable v0.1.13/go.mod h1:7S9/ev0klgBDR4GtXTXX8a3vIGJpMovk
 github.com/mattn/go-isatty v0.0.16/go.mod h1:kYGgaQfpe5nmfYZH+SKPsOc2e4SrIfOl2e/yFXSvRLM=
 github.com/rogpeppe/go-internal v1.10.0/go.mod h1:UQnix2H7Ngw/k4C5ijL5+65zddjncjaFoBhdsK/akog=
 github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
-github.com/ugjka/kittybot v0.0.71 h1:T3nlCfC0LuyfSKQIbD18/u4w5SfFAVAowhMpd2/HNh4=
-github.com/ugjka/kittybot v0.0.71/go.mod h1:zRWhyI6dYDBGnNaR2P//3ABiiSwncEMxTLzv7VUnf2w=
+github.com/ugjka/ircmsg v0.0.5 h1:h2x4dMeiQTk+Ko8Y96T5ZTtOBXAM/7jBQhkC4qySt8E=
+github.com/ugjka/ircmsg v0.0.5/go.mod h1:aAhyU2onRMc8CvDO4QDK/0VMKQBh4riIt2GnwupgTlE=
+github.com/ugjka/kittybot v0.0.72 h1:t10KuAv0m3jxmdjswCQwJfyoYo/njs6AJ9t0f1WPtrs=
+github.com/ugjka/kittybot v0.0.72/go.mod h1:IE5d+Jc3X2MDATdRxVz1kn1l8ozkWZEzPJpfR3dZLKI=
 golang.org/x/image v0.15.0/go.mod h1:HUYqC05R2ZcZ3ejNQsIHQDQiwWM4JBqmm6MKANTp4LE=
 golang.org/x/mod v0.10.0/go.mod h1:iBbtSCu2XBx23ZKBPSOrRkjjQPZFPuis4dIYUhu/chs=
 golang.org/x/sync v0.1.0/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
