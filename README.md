@@ -88,7 +88,7 @@ On a network without SASL the bot can log in with NickServ when it connects, bef
 
 -onconnect "PRIVMSG NickServ :identify password"
 
-The commands are raw IRC, not client commands: `/nickserv login nick password` is `PRIVMSG NickServ :login nick password`, or `NICKSERV login nick password` on most servers. Give -onconnect more than once to send more commands, they go out in order. The bot joins right after them, it doesn't wait for NickServ to answer. With -debug they're logged as `PRIVMSG <redacted>`
+The commands are raw IRC, not client commands: `/nickserv login nick password` is `PRIVMSG NickServ :login nick password`, or `NICKSERV login nick password` on most servers. Give -onconnect more than once to send more commands, they go out in order. The bot waits a second after each one, so NickServ has time to log it in before it joins. With -debug they're logged as `PRIVMSG <redacted>`
 
 ### Yaml config file
 
