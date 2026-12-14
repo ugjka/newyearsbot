@@ -292,10 +292,6 @@
         "cities": []
       },
       {
-        "name": "Cuba",
-        "cities": []
-      },
-      {
         "name": "Ecuador",
         "cities": [
           "Guayaquil"
@@ -398,6 +394,10 @@
       },
       {
         "name": "Caribbean Netherlands",
+        "cities": []
+      },
+      {
+        "name": "Cuba",
         "cities": []
       },
       {
