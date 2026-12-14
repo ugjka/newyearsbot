@@ -490,22 +490,60 @@ func TestEscapeControl(t *testing.T) {
 	}
 }
 
+// warnLog keeps the warnings a bot logs
+type warnLog struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+// recordWarnings makes bot keep the warnings it logs in a warnLog
+func recordWarnings(bot *Settings) *warnLog {
+	w := &warnLog{}
+	bot.irc.Logger.SetHandler(log.FuncHandler(func(r *log.Record) error {
+		if r.Lvl == log.LvlWarn {
+			w.mu.Lock()
+			w.msgs = append(w.msgs, r.Msg)
+			w.mu.Unlock()
+		}
+		return nil
+	}))
+	return w
+}
+
+// expect waits for as many warnings as want has, and a moment more for
+// any extra ones, then compares them with want in sorted order: the
+// handlers of the lines that cause them run concurrently
+func (w *warnLog) expect(t *testing.T, want []string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w.mu.Lock()
+		n := len(w.msgs)
+		w.mu.Unlock()
+		if n >= len(want) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond) // time for any extra ones
+	w.mu.Lock()
+	got := append([]string(nil), w.msgs...)
+	w.mu.Unlock()
+	sort.Strings(got)
+	want = append([]string(nil), want...)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // A refused JOIN, a refused message or a kick keeps announcements from
 // a channel without the bot noticing: they get logged as warnings. Errors
 // about other channels or nicks, and other people's kicks, don't
 func TestWarnsChannelTrouble(t *testing.T) {
 	srv := newFakeIRC(t)
 	bot := newTestBot(srv, "", false)
-	var mu sync.Mutex
-	var warnings []string
-	bot.irc.Logger.SetHandler(log.FuncHandler(func(r *log.Record) error {
-		if r.Lvl == log.LvlWarn {
-			mu.Lock()
-			warnings = append(warnings, r.Msg)
-			mu.Unlock()
-		}
-		return nil
-	}))
+	warnings := recordWarnings(bot)
 	c := runBot(t, bot, srv)
 
 	for _, line := range []string{
@@ -514,6 +552,9 @@ func TestWarnsChannelTrouble(t *testing.T) {
 		":irc.test 404 nybtest alice :Cannot send to nick",
 		":irc.test 401 nybtest bob :No such nick/channel",
 		":op!~o@x KICK #test alice :not you",
+		// nor about on-connect commands, the bot has none
+		":irc.test 421 nybtest NICKSERV :Unknown command",
+		":irc.test 440 nybtest NickServ :Services are currently down",
 		// these are
 		":irc.test 475 nybtest #test :Cannot join channel (+k) - bad key",
 		":irc.test 404 nybtest #TEST :Cannot send to channel",
@@ -521,29 +562,11 @@ func TestWarnsChannelTrouble(t *testing.T) {
 	} {
 		fmt.Fprintf(c, "%s\r\n", line)
 	}
-	want := []string{
+	warnings.expect(t, []string{
 		"Channel #TEST: Cannot send to channel (404)",
 		"Channel #test: Cannot join channel (+k) - bad key (475)",
 		"Kicked from #test by op: bye bot",
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		mu.Lock()
-		n := len(warnings)
-		mu.Unlock()
-		if n >= len(want) || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(200 * time.Millisecond) // time for any extra ones
-	mu.Lock()
-	got := append([]string(nil), warnings...)
-	mu.Unlock()
-	sort.Strings(got) // the lines' handlers run concurrently
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
+	})
 }
 
 const testLogin = "PRIVMSG NickServ :identify nybtest hunter2"
@@ -591,4 +614,44 @@ func TestOnConnectHiddenInLog(t *testing.T) {
 	if !strings.Contains(logged, "PRIVMSG <redacted>") {
 		t.Errorf("the log doesn't show the command as PRIVMSG <redacted>:\n%s", logged)
 	}
+}
+
+// A server that refuses an on-connect command says so with an error reply
+// that names the command, or the nick a message went to. kittybot logs
+// those only at debug level, the bot would join without having logged in
+// and nothing would say why: they get logged as warnings
+func TestWarnsOnConnectRefused(t *testing.T) {
+	srv := newFakeIRC(t)
+	s := testSettings(srv, "", false)
+	s.OnConnect = []string{
+		"NS login nybtest hunter2", // an alias for NickServ
+		"PRIVMSG AuthServ :auth nybtest hunter2",
+		"PRIVMSG #test :hi",
+	}
+	bot := New(s)
+	warnings := recordWarnings(bot)
+	c := runBot(t, bot, srv)
+
+	for _, line := range []string{
+		// none of these is about an on-connect command
+		":irc.test 401 nybtest bob :No such nick/channel",
+		":irc.test 421 nybtest NICKSERV :Unknown command",
+		":irc.test 461 nybtest login :Not enough parameters", // a parameter
+		":irc.test 461 nybtest PRIVMSG :Not enough parameters",
+		":irc.test 301 nybtest AuthServ :Away", // no error
+		// these are
+		":irc.test 421 nybtest ns :Unknown command",
+		":irc.test 440 nybtest NickServ :Services are currently down",
+		":irc.test 401 nybtest authserv :No such nick/channel",
+		// about a channel, it's warned about once
+		":irc.test 404 nybtest #test :Cannot send to channel",
+	} {
+		fmt.Fprintf(c, "%s\r\n", line)
+	}
+	warnings.expect(t, []string{
+		"Onconnect: ns: Unknown command (421)",
+		"Onconnect: NickServ: Services are currently down (440)",
+		"Onconnect: authserv: No such nick/channel (401)",
+		"Channel #test: Cannot send to channel (404)",
+	})
 }

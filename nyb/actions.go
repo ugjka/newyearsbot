@@ -45,6 +45,18 @@ func (bot *Settings) addTriggers() {
 		},
 	})
 
+	// Log the server refusing an on-connect command, like an unknown
+	// NICKSERV or NickServ not being there: kittybot logs it only at
+	// debug level, and the bot would join without having logged in
+	irc.AddTrigger(kitty.Trigger{
+		Condition: func(b *kitty.Bot, m *kitty.Message) bool {
+			return isErrorNumeric(m.Command) && bot.isOnConnectError(m)
+		},
+		Action: func(b *kitty.Bot, m *kitty.Message) {
+			b.Warn(fmt.Sprintf("Onconnect: %s: %s (%s)", m.Param(1), m.Content, m.Command))
+		},
+	})
+
 	//Trigger for !source
 	irc.AddTrigger(kitty.Trigger{
 		Condition: func(b *kitty.Bot, m *kitty.Message) bool {
@@ -389,6 +401,32 @@ func isErrorNumeric(command string) bool {
 		return false
 	}
 	return command[1] >= '0' && command[1] <= '9' && command[2] >= '0' && command[2] <= '9'
+}
+
+// isOnConnectError reports whether the error reply m is about one of the
+// on-connect commands: it names the command, like 421 NICKSERV, or the
+// nick a message went to, like 401 NickServ. Every 440, services down,
+// is: the bot sends nothing else that goes to services. Errors about
+// the bot's channels are logged as such
+func (bot *Settings) isOnConnectError(m *kitty.Message) bool {
+	if len(bot.OnConnect) == 0 || bot.isChannel(m.Param(1)) {
+		return false
+	}
+	if m.Command == "440" {
+		return true
+	}
+	for _, cmd := range bot.OnConnect {
+		name, rest, _ := strings.Cut(cmd, " ")
+		switch strings.ToUpper(name) {
+		case "PRIVMSG", "NOTICE", "SQUERY":
+			// the target, the bot sends the command itself all the time
+			name, _, _ = strings.Cut(rest, " ")
+		}
+		if name != "" && strings.EqualFold(name, m.Param(1)) {
+			return true
+		}
+	}
+	return false
 }
 
 // isChannel reports whether name is one of the bot's channels
