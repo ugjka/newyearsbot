@@ -21,6 +21,7 @@ Posts New Years for each timezone when they happen
 - `!time <location>` get the current time in a location
 - `!time` UTC
 - `!help` show help
+- `!source` link to the bot's source code
 
 The command prefix `!` can be changed using the -prefix flag
 
@@ -70,8 +71,8 @@ CMD Options:
 -server         irc server (default: irc.libera.chat:6697)
 -prefix         command prefix (default: !)
 -nossl          disable ssl for irc
--nocheck	    disable ssl verification (e.g. self signed ssl)
--nominatim      nominatim server (default: http://nominatim.openstreetmap.org)
+-nocheck        disable ssl verification (e.g. self signed ssl)
+-nominatim      nominatim server (default: https://nominatim.openstreetmap.org)
 -nolimit        disable flood kick protection
 -colors         enable irc colors
 -bind           bind to host address
