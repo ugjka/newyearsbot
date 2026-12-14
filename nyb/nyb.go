@@ -28,6 +28,7 @@ type Settings struct {
 	Password  string
 	SaslNick  string
 	SaslPass  string
+	OnConnect []string // raw IRC lines, sent before joining Channels
 	Prefix    string
 	Email     string
 	Nominatim string
@@ -71,6 +72,7 @@ func New(s *Settings) *Settings {
 		func(irc *kitty.Bot) {
 			irc.Channels = s.Channels
 			irc.Password = s.Password
+			irc.ConnectCommands = s.OnConnect
 			if s.SaslPass != "" {
 				irc.SASL = true
 				irc.SASLNick = s.SaslNick
@@ -97,7 +99,35 @@ func (bot *Settings) LogLvl(Lvl log.Lvl) {
 // kittybot's values, and log15 writes the likes of ESC as they are, so
 // anyone on IRC could send escape sequences to the bot's terminal
 func (bot *Settings) logTo(lvl log.Lvl, h log.Handler) {
-	bot.irc.Logger.SetHandler(log.LvlFilterHandler(lvl, escapeHandler(h)))
+	h = escapeHandler(h)
+	h = hideHandler(bot.OnConnect, h)
+	bot.irc.Logger.SetHandler(log.LvlFilterHandler(lvl, h))
+}
+
+// hideHandler shows the on-connect commands kittybot logs at debug level
+// as it sends them as just their name and "<redacted>", the way kittybot
+// shows PASS: they are there to log in, like "PRIVMSG NickServ :identify
+// password", and kittybot doesn't know that
+func hideHandler(cmds []string, h log.Handler) log.Handler {
+	if len(cmds) == 0 {
+		return h
+	}
+	hide := make(map[string]bool)
+	for _, cmd := range cmds {
+		hide[cmd] = true
+	}
+	return log.FuncHandler(func(r *log.Record) error {
+		ctx := make([]interface{}, len(r.Ctx))
+		copy(ctx, r.Ctx)
+		for i := 1; i < len(ctx); i += 2 {
+			if s, ok := ctx[i].(string); ok && hide[s] {
+				name, _, _ := strings.Cut(s, " ")
+				ctx[i] = name + " <redacted>"
+			}
+		}
+		r.Ctx = ctx
+		return h.Log(r)
+	})
 }
 
 // escapeHandler escapes control characters in a record's message and in

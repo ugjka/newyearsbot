@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestCheckPrefix(t *testing.T) {
@@ -73,6 +76,76 @@ func TestCheckUsesSubchecks(t *testing.T) {
 	conf[0].Nominatim = "nominatim.example.org"
 	if err := check(conf); err == nil {
 		t.Error("config with a nominatim server without http(s):// accepted")
+	}
+	conf = append(config(nil), valid...)
+	conf[0].OnConnect = []string{"PRIVMSG NickServ :identify hunter2", "/msg NickServ identify hunter2"}
+	if err := check(conf); err == nil {
+		t.Error("config with an onconnect command in client syntax accepted")
+	}
+}
+
+func TestCheckCommand(t *testing.T) {
+	good := []string{
+		"PRIVMSG NickServ :identify hunter2",
+		"PRIVMSG NickServ :login nybot hunter2",
+		"NICKSERV LOGIN nybot hunter2", // what /nickserv sends in most clients
+		"ns identify hunter2",
+		"MODE nybot +B",
+		"AWAY",
+	}
+	bad := []string{
+		"",
+		" PRIVMSG NickServ :identify hunter2",
+		"/msg NickServ identify hunter2",
+		"/nickserv login nybot hunter2",
+		"PRIVMSG NickServ :identify hunter2\r\nQUIT",
+		"PRIVMSG NickServ :identify hunter2\n",
+		"PRIVMSG NickServ :identify hunter2\x00",
+		"001 nybot hunter2",
+		"PRIV_MSG NickServ :identify hunter2",
+	}
+	for _, cmd := range good {
+		if err := checkCommand(cmd); err != nil {
+			t.Errorf("%q rejected: %v", cmd, err)
+		}
+	}
+	for _, cmd := range bad {
+		err := checkCommand(cmd)
+		if err == nil {
+			t.Errorf("%q accepted", cmd)
+			continue
+		}
+		if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q: the error shows the password: %v", cmd, err)
+		}
+	}
+}
+
+// -onconnect can be given more than once, and so can onconnect in yaml
+func TestOnConnectSettings(t *testing.T) {
+	want := []string{"PRIVMSG NickServ :login nybot hunter2", "MODE nybot +B"}
+
+	var cmds commands
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.Var(&cmds, "onconnect", "")
+	err := fs.Parse([]string{"-onconnect", want[0], "-onconnect", want[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Errorf("-onconnect twice gave %q, want %q", cmds, want)
+	}
+
+	var c config
+	err = yaml.Unmarshal([]byte(`
+- nick: nybot
+  onconnect: ["PRIVMSG NickServ :login nybot hunter2", "MODE nybot +B"]
+`), &c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c) != 1 || strings.Join(c[0].OnConnect, "\n") != strings.Join(want, "\n") {
+		t.Errorf("onconnect in yaml gave %+v, want %q", c, want)
 	}
 }
 

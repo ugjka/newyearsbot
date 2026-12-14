@@ -8,6 +8,7 @@
   password: "" # irc server password
   saslnick: "" # sasl username
   saslpass: "" # sasl password
+  onconnect: [] # raw irc commands to send before joining the channels, e.g. ["PRIVMSG NickServ :identify password"]
   prefix: '!' # default if omitted
   email: "example@example.com" # mandatory field
   nominatim: https://nominatim.openstreetmap.org # default if omitted 

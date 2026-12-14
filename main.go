@@ -36,6 +36,8 @@ CMD Options:
 -password	irc server password
 -saslnick	sasl username
 -saslpass	sasl password
+-onconnect	raw irc command to send before joining the channels, can be repeated
+		e.g. "PRIVMSG NickServ :identify password"
 -server		irc server (default: irc.libera.chat:6697)
 -prefix		command prefix (default: !)
 -nossl		disable ssl for irc
@@ -54,6 +56,7 @@ const SET_PREFIX = "!"
 
 func main() {
 	var channels nyb.Channels
+	var onConnect commands
 
 	// Mandatory
 	flag.Var(&channels, "channels", "comma separated list of channels")
@@ -63,6 +66,7 @@ func main() {
 	password := flag.String("password", "", "irc server password")
 	saslNick := flag.String("saslnick", "", "sasl username")
 	saslPass := flag.String("saslpass", "", "sasl password")
+	flag.Var(&onConnect, "onconnect", "raw irc command to send before joining the channels")
 	server := flag.String("server", SET_LIBERA_SERVER, "irc server")
 	prefix := flag.String("prefix", SET_PREFIX, "command prefix")
 	nossl := flag.Bool("nossl", false, "disable ssl for irc")
@@ -90,6 +94,7 @@ func main() {
 			Password:  *password,
 			SaslNick:  *saslNick,
 			SaslPass:  *saslPass,
+			OnConnect: onConnect,
 			Prefix:    *prefix,
 			Email:     *email,
 			Nominatim: *nominatim,
@@ -152,6 +157,7 @@ func main() {
 					Password:  c.Password,
 					SaslNick:  c.SaslNick,
 					SaslPass:  c.SaslPass,
+					OnConnect: c.OnConnect,
 					Prefix:    c.Prefix,
 					Email:     c.Email,
 					Nominatim: c.Nominatim,
@@ -184,6 +190,7 @@ type config []struct {
 	Password  string
 	SaslNick  string
 	SaslPass  string
+	OnConnect []string
 	Prefix    string
 	Email     string
 	Nominatim string
@@ -236,6 +243,43 @@ func check(c config) error {
 		if err := checkNominatim(c.Nominatim); err != nil {
 			return err
 		}
+		for _, cmd := range c.OnConnect {
+			if err := checkCommand(cmd); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// commands is a flag that can be given more than once,
+// each use adds a command
+type commands []string
+
+func (c *commands) String() string {
+	return fmt.Sprint(*c)
+}
+
+// Set satisfies the flag Interface
+func (c *commands) Set(value string) error {
+	*c = append(*c, value)
+	return nil
+}
+
+// checkCommand makes sure an on-connect command is one raw IRC line, like
+// "PRIVMSG NickServ :identify password", and not one in client syntax,
+// like "/msg NickServ identify password": the server would refuse that
+// as an unknown command, and the bot would join without having logged in.
+// kittybot would send only the first line of more than one.
+// The errors don't show the command, it may have a password in it
+func checkCommand(cmd string) error {
+	if strings.ContainsAny(cmd, "\r\n\x00") {
+		return fmt.Errorf("error: an onconnect command must be one line")
+	}
+	name, _, _ := strings.Cut(cmd, " ")
+	if !regexp.MustCompile(`^[A-Za-z]+$`).MatchString(name) {
+		return fmt.Errorf("error: onconnect command %q is not an irc command, "+
+			"give raw irc like \"PRIVMSG NickServ :identify password\"", name)
 	}
 	return nil
 }

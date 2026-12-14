@@ -24,6 +24,7 @@ type fakeIRC struct {
 	l      net.Listener
 	joined chan net.Conn // a connection, once the bot has joined
 	msgs   chan string   // what the bot said in testChannel
+	lines  chan string   // every line the bot sent, the first 1000
 }
 
 func newFakeIRC(t *testing.T) *fakeIRC {
@@ -31,7 +32,12 @@ func newFakeIRC(t *testing.T) *fakeIRC {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &fakeIRC{l: l, joined: make(chan net.Conn, 4), msgs: make(chan string, 1000)}
+	s := &fakeIRC{
+		l:      l,
+		joined: make(chan net.Conn, 4),
+		msgs:   make(chan string, 1000),
+		lines:  make(chan string, 1000),
+	}
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -50,6 +56,10 @@ func (s *fakeIRC) serve(c net.Conn) {
 	var nick string
 	sc := bufio.NewScanner(c)
 	for sc.Scan() {
+		select {
+		case s.lines <- sc.Text():
+		default: // nobody reads them
+		}
 		f := strings.SplitN(sc.Text(), " ", 3)
 		switch {
 		case f[0] == "NICK" && len(f) > 1:
@@ -114,9 +124,9 @@ func testDial(network, addr string) (net.Conn, error) {
 	return struct{ net.Conn }{c}, nil
 }
 
-// newTestBot makes a bot for srv that logs nothing
-func newTestBot(srv *fakeIRC, nominatimURL string, limit bool) *Settings {
-	bot := New(&Settings{
+// testSettings returns the settings of a bot for srv
+func testSettings(srv *fakeIRC, nominatimURL string, limit bool) *Settings {
+	return &Settings{
 		Nick:      "nybtest",
 		Channels:  []string{testChannel},
 		Server:    srv.l.Addr().String(),
@@ -125,9 +135,36 @@ func newTestBot(srv *fakeIRC, nominatimURL string, limit bool) *Settings {
 		Nominatim: nominatimURL,
 		Limit:     limit,
 		Dial:      testDial,
-	})
+	}
+}
+
+// newTestBot makes a bot for srv that logs nothing
+func newTestBot(srv *fakeIRC, nominatimURL string, limit bool) *Settings {
+	return quiet(New(testSettings(srv, nominatimURL, limit)))
+}
+
+// quiet makes bot log nothing
+func quiet(bot *Settings) *Settings {
 	bot.irc.Logger.SetHandler(log.DiscardHandler())
 	return bot
+}
+
+// linesUntil returns the lines the bot sent srv up to and including want
+func (s *fakeIRC) linesUntil(t *testing.T, want string) []string {
+	t.Helper()
+	var got []string
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case l := <-s.lines:
+			got = append(got, l)
+			if l == want {
+				return got
+			}
+		case <-timeout:
+			t.Fatalf("the bot never sent %q, it sent %q", want, got)
+		}
+	}
 }
 
 // runBot connects bot with its command triggers, but without Start's
@@ -506,5 +543,52 @@ func TestWarnsChannelTrouble(t *testing.T) {
 	sort.Strings(got) // the lines' handlers run concurrently
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+const testLogin = "PRIVMSG NickServ :identify nybtest hunter2"
+
+// The on-connect commands go out in order, before the bot joins its
+// channels: a channel for registered users only would refuse it before
+// it has logged in
+func TestOnConnectBeforeJoin(t *testing.T) {
+	srv := newFakeIRC(t)
+	s := testSettings(srv, "", false)
+	s.OnConnect = []string{testLogin, "MODE nybtest +B"}
+	bot := quiet(New(s))
+	runBot(t, bot, srv)
+
+	var got []string
+	for _, l := range srv.linesUntil(t, "JOIN "+testChannel) {
+		if l == testLogin || strings.HasPrefix(l, "MODE ") || strings.HasPrefix(l, "JOIN ") {
+			got = append(got, l)
+		}
+	}
+	want := []string{testLogin, "MODE nybtest +B", "JOIN " + testChannel}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the bot sent %q, want %q", got, want)
+	}
+}
+
+// kittybot logs what it sends at debug level and hides only the commands
+// it knows carry a password, like PASS. The on-connect commands are
+// there to log in, their passwords mustn't reach the log either
+func TestOnConnectHiddenInLog(t *testing.T) {
+	srv := newFakeIRC(t)
+	s := testSettings(srv, "", false)
+	s.OnConnect = []string{testLogin}
+	bot := New(s)
+	out := &syncBuffer{}
+	bot.logTo(log.LvlDebug, log.StreamHandler(out, log.TerminalFormat()))
+	runBot(t, bot, srv)
+	// kittybot logs a line before it sends it
+	srv.linesUntil(t, testLogin)
+
+	logged := out.String()
+	if strings.Contains(logged, "hunter2") {
+		t.Errorf("the password is in the log:\n%s", logged)
+	}
+	if !strings.Contains(logged, "PRIVMSG <redacted>") {
+		t.Errorf("the log doesn't show the command as PRIVMSG <redacted>:\n%s", logged)
 	}
 }
