@@ -896,10 +896,6 @@
         "cities": []
       },
       {
-        "name": "Eswatini",
-        "cities": []
-      },
-      {
         "name": "Finland",
         "cities": []
       },
@@ -1511,12 +1507,6 @@
         "name": "South Korea",
         "cities": [
           "Seoul"
-        ]
-      },
-      {
-        "name": "Timor-Leste",
-        "cities": [
-          "Dili"
         ]
       }
     ],
