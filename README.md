@@ -65,7 +65,7 @@ CMD Options:
 -saslnick       sasl username
 -saslpass       sasl password
 -onconnect      raw irc command to send before joining the channels, can be repeated
-                e.g. "PRIVMSG NickServ :identify password"
+                e.g. "PRIVMSG NickServ :identify nick password"
 -server         irc server (default: irc.libera.chat:6697)
 -prefix         command prefix (default: !)
 -nossl          disable ssl for irc
@@ -86,9 +86,9 @@ CMD Options:
 
 On a network without SASL the bot can log in with NickServ when it connects, before it joins its channels:
 
--onconnect "PRIVMSG NickServ :identify password"
+-onconnect "PRIVMSG NickServ :identify nick password"
 
-The commands are raw IRC, not client commands: `/nickserv login nick password` is `PRIVMSG NickServ :login nick password`, or `NICKSERV login nick password` on most servers. Give -onconnect more than once to send more commands, they go out in order. The bot waits a second after each one, so NickServ has time to log it in before it joins. With -debug they're logged as `PRIVMSG <redacted>`
+The commands are raw IRC, not client commands: `/nickserv login nick password` is `PRIVMSG NickServ :login nick password`, or `NICKSERV login nick password` on most servers. Name the nick in the login: after a reconnect the bot can come back as `nick_` while its old connection still holds its nick, and `identify password` alone would log in `nick_`. Give -onconnect more than once to send more commands, they go out in order. The bot waits a second after each one, so NickServ has time to log it in before it joins. With -debug they're logged as `PRIVMSG <redacted>`
 
 ### Yaml config file
 

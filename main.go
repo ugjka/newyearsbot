@@ -37,7 +37,7 @@ CMD Options:
 -saslnick	sasl username
 -saslpass	sasl password
 -onconnect	raw irc command to send before joining the channels, can be repeated
-		e.g. "PRIVMSG NickServ :identify password"
+		e.g. "PRIVMSG NickServ :identify nick password"
 -server		irc server (default: irc.libera.chat:6697)
 -prefix		command prefix (default: !)
 -nossl		disable ssl for irc
@@ -282,8 +282,8 @@ func (c *commands) Set(value string) error {
 }
 
 // checkCommand makes sure an on-connect command is one raw IRC line, like
-// "PRIVMSG NickServ :identify password", and not one in client syntax,
-// like "/msg NickServ identify password": the server would refuse that
+// "PRIVMSG NickServ :identify nick password", and not one in client syntax,
+// like "/msg NickServ identify nick password": the server would refuse that
 // as an unknown command, and the bot would join without having logged in.
 // kittybot would send only the first line of more than one.
 // The errors don't show the command, it may have a password in it
@@ -294,7 +294,7 @@ func checkCommand(cmd string) error {
 	name, _, _ := strings.Cut(cmd, " ")
 	if !regexp.MustCompile(`^[A-Za-z]+$`).MatchString(name) {
 		return fmt.Errorf("error: onconnect command %q is not an irc command, "+
-			"give raw irc like \"PRIVMSG NickServ :identify password\"", name)
+			"give raw irc like \"PRIVMSG NickServ :identify nick password\"", name)
 	}
 	return nil
 }

@@ -107,7 +107,7 @@ func (bot *Settings) logTo(lvl log.Lvl, h log.Handler) {
 // hideHandler shows the on-connect commands kittybot logs at debug level
 // as it sends them as just their name and "<redacted>", the way kittybot
 // shows PASS: they are there to log in, like "PRIVMSG NickServ :identify
-// password", and kittybot doesn't know that
+// nick password", and kittybot doesn't know that
 func hideHandler(cmds []string, h log.Handler) log.Handler {
 	if len(cmds) == 0 {
 		return h
