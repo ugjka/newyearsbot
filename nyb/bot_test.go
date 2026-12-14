@@ -2,6 +2,7 @@ package nyb
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"net"
 	"net/http"
@@ -377,5 +378,76 @@ func TestOffsetWithTextAfterIt(t *testing.T) {
 	case q := <-arrived:
 		t.Errorf("Nominatim was asked for %q", q)
 	default:
+	}
+}
+
+// syncBuffer is a bytes.Buffer the bot's logger and the test can share
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// IRC text reaches the log in our messages ("[NOTICE] ...") and in
+// kittybot's values (every incoming line at debug level). Escape sequences
+// in it must not reach the terminal the bot logs to
+func TestLogEscapesIRCText(t *testing.T) {
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, "", false)
+	out := &syncBuffer{}
+	bot.logTo(log.LvlDebug, log.StreamHandler(out, log.TerminalFormat()))
+	c := runBot(t, bot, srv)
+
+	// sets the window title, rings the bell, clears the screen
+	const evil = "\x1b]0;pwned\x07\x1b[2J"
+	fmt.Fprintf(c, ":mallory!~m@x NOTICE nybtest :hi %s\r\n", evil)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "[NOTICE]") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the NOTICE wasn't logged:\n%s", out)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	logged := out.String()
+	for _, seq := range []string{"\x1b]", "\x07", "\x1b[2J"} {
+		if strings.Contains(logged, seq) {
+			t.Errorf("the log has %q from IRC in it:\n%q", seq, logged)
+		}
+	}
+	// still readable, escaped
+	if want := `[NOTICE] hi \x1b]0;pwned\x07\x1b[2J`; !strings.Contains(logged, want) {
+		t.Errorf("the log doesn't show the NOTICE as %s:\n%q", want, logged)
+	}
+}
+
+func TestEscapeControl(t *testing.T) {
+	for _, tc := range []struct {
+		in        string
+		keepSpace bool
+		want      string
+	}{
+		{"plain text, ünïcode ★", false, "plain text, ünïcode ★"},
+		{"\x1b[31mred\x07", false, `\x1b[31mred\x07`},
+		{"del\x7f", false, `del\x7f`},
+		{"c1 csi \u009b2J", false, `c1 csi \x9b2J`}, // a control in some terminals
+		{"bad \x9b byte", false, "bad � byte"},      // not UTF-8
+		{"line1\n\tline2\r", false, `line1\x0a\x09line2\x0d`},
+		{"line1\n\tline2\r", true, "line1\n\tline2\r"}, // log15 escapes these in values
+		{"esc \x1b in a value", true, `esc \x1b in a value`},
+	} {
+		if got := escapeControl(tc.in, tc.keepSpace); got != tc.want {
+			t.Errorf("escapeControl(%q, %v) = %q, want %q", tc.in, tc.keepSpace, got, tc.want)
+		}
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	kitty "github.com/ugjka/kittybot"
 	log "gopkg.in/inconshreveable/log15.v2"
@@ -87,8 +89,62 @@ func New(s *Settings) *Settings {
 
 // LogLvl sets the log level
 func (bot *Settings) LogLvl(Lvl log.Lvl) {
-	logHandler := log.LvlFilterHandler(Lvl, log.StderrHandler)
-	bot.irc.Logger.SetHandler(logHandler)
+	bot.logTo(Lvl, log.StderrHandler)
+}
+
+// logTo sends the bot's log records from lvl up to h, control characters
+// escaped: the records carry text from IRC, in our messages and in
+// kittybot's values, and log15 writes the likes of ESC as they are, so
+// anyone on IRC could send escape sequences to the bot's terminal
+func (bot *Settings) logTo(lvl log.Lvl, h log.Handler) {
+	bot.irc.Logger.SetHandler(log.LvlFilterHandler(lvl, escapeHandler(h)))
+}
+
+// escapeHandler escapes control characters in a record's message and in
+// its string keys and values before h writes it. In values it leaves
+// \n, \r and \t to log15, which escapes those itself
+func escapeHandler(h log.Handler) log.Handler {
+	return log.FuncHandler(func(r *log.Record) error {
+		r.Msg = escapeControl(r.Msg, false)
+		ctx := make([]interface{}, len(r.Ctx))
+		for i, v := range r.Ctx {
+			if s, ok := v.(string); ok {
+				// log15 writes keys as they are
+				isKey := i%2 == 0
+				v = escapeControl(s, !isKey)
+			}
+			ctx[i] = v
+		}
+		r.Ctx = ctx
+		return h.Log(r)
+	})
+}
+
+// escapeControl writes control characters as \x1b and the like, and
+// invalid UTF-8 as U+FFFD. With keepSpace it leaves \n, \r and \t
+func escapeControl(s string, keepSpace bool) string {
+	clean := utf8.ValidString(s)
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case keepSpace && (r == '\n' || r == '\r' || r == '\t'):
+			b.WriteRune(r)
+		case unicode.IsControl(r):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Start starts the bot
