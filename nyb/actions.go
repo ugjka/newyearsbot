@@ -25,6 +25,26 @@ func (bot *Settings) addTriggers() {
 		},
 	})
 
+	// Log what keeps announcements from a channel: the server refusing the
+	// bot's JOIN (bad key, banned, invite only...) or its messages, or a
+	// kick. kittybot doesn't, and a wrong channel key would only show on
+	// New Year's Eve, when nothing gets announced there
+	irc.AddTrigger(kitty.Trigger{
+		Condition: func(b *kitty.Bot, m *kitty.Message) bool {
+			if m.Command == "KICK" {
+				return bot.isChannel(m.Param(0)) && strings.EqualFold(m.Param(1), b.Prefix().Name)
+			}
+			return isErrorNumeric(m.Command) && bot.isChannel(m.Param(1))
+		},
+		Action: func(b *kitty.Bot, m *kitty.Message) {
+			if m.Command == "KICK" {
+				b.Warn(fmt.Sprintf("Kicked from %s by %s: %s", m.Param(0), m.From, m.Param(2)))
+				return
+			}
+			b.Warn(fmt.Sprintf("Channel %s: %s (%s)", m.Param(1), m.Content, m.Command))
+		},
+	})
+
 	//Trigger for !source
 	irc.AddTrigger(kitty.Trigger{
 		Condition: func(b *kitty.Bot, m *kitty.Message) bool {
@@ -361,4 +381,22 @@ func timeInTZ(tzAbbr string) (msg string, err error) {
 	t := now()
 	msg = fmt.Sprintf("Time in %s is %s", tzAbbr, t.In(time.FixedZone(tzAbbr, offset)).Format("Mon Jan 2 15:04:05 -0700 MST 2006"))
 	return msg, nil
+}
+
+// isErrorNumeric reports whether command is an error reply, 400 to 599
+func isErrorNumeric(command string) bool {
+	if len(command) != 3 || (command[0] != '4' && command[0] != '5') {
+		return false
+	}
+	return command[1] >= '0' && command[1] <= '9' && command[2] >= '0' && command[2] <= '9'
+}
+
+// isChannel reports whether name is one of the bot's channels
+func (bot *Settings) isChannel(name string) bool {
+	for _, ch := range bot.channelNames() {
+		if strings.EqualFold(ch, name) {
+			return true
+		}
+	}
+	return false
 }

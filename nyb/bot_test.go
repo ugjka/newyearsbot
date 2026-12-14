@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -449,5 +450,61 @@ func TestEscapeControl(t *testing.T) {
 		if got := escapeControl(tc.in, tc.keepSpace); got != tc.want {
 			t.Errorf("escapeControl(%q, %v) = %q, want %q", tc.in, tc.keepSpace, got, tc.want)
 		}
+	}
+}
+
+// A refused JOIN, a refused message or a kick keeps announcements from
+// a channel without the bot noticing: they get logged as warnings. Errors
+// about other channels or nicks, and other people's kicks, don't
+func TestWarnsChannelTrouble(t *testing.T) {
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, "", false)
+	var mu sync.Mutex
+	var warnings []string
+	bot.irc.Logger.SetHandler(log.FuncHandler(func(r *log.Record) error {
+		if r.Lvl == log.LvlWarn {
+			mu.Lock()
+			warnings = append(warnings, r.Msg)
+			mu.Unlock()
+		}
+		return nil
+	}))
+	c := runBot(t, bot, srv)
+
+	for _, line := range []string{
+		// none of these is about the bot in its channels
+		":irc.test 475 nybtest #other :Cannot join channel (+k) - bad key",
+		":irc.test 404 nybtest alice :Cannot send to nick",
+		":irc.test 401 nybtest bob :No such nick/channel",
+		":op!~o@x KICK #test alice :not you",
+		// these are
+		":irc.test 475 nybtest #test :Cannot join channel (+k) - bad key",
+		":irc.test 404 nybtest #TEST :Cannot send to channel",
+		":op!~o@x KICK #test nybtest :bye bot",
+	} {
+		fmt.Fprintf(c, "%s\r\n", line)
+	}
+	want := []string{
+		"Channel #TEST: Cannot send to channel (404)",
+		"Channel #test: Cannot join channel (+k) - bad key (475)",
+		"Kicked from #test by op: bye bot",
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(warnings)
+		mu.Unlock()
+		if n >= len(want) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond) // time for any extra ones
+	mu.Lock()
+	got := append([]string(nil), warnings...)
+	mu.Unlock()
+	sort.Strings(got) // the lines' handlers run concurrently
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
