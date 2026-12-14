@@ -27,7 +27,7 @@ The command prefix `!` can be changed using the -prefix flag
 
 ## Installation
 
-### 2026 versions
+### Releases
 
 Arch linux PKGBUILD in archlinux folder
 
