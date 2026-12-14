@@ -612,6 +612,10 @@
         ]
       },
       {
+        "name": "Guernsey",
+        "cities": []
+      },
+      {
         "name": "Guinea",
         "cities": []
       },
@@ -629,6 +633,10 @@
       },
       {
         "name": "Isle of Man",
+        "cities": []
+      },
+      {
+        "name": "Jersey",
         "cities": []
       },
       {
@@ -1605,6 +1613,12 @@
         "name": "New Caledonia",
         "cities": [
           "Noumea"
+        ]
+      },
+      {
+        "name": "Papua New Guinea",
+        "cities": [
+          "Bougainville"
         ]
       },
       {
