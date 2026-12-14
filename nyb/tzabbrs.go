@@ -120,7 +120,12 @@ func parseUTC(in string) (int, error) {
 	for i := range formats {
 		var hours int64
 		var minutes int64
-		_, err := fmt.Sscanf(in, formats[i], &hours, &minutes)
+		rest := strings.NewReader(in)
+		_, err := fmt.Fscanf(rest, formats[i], &hours, &minutes)
+		if err == nil && rest.Len() > 0 {
+			// text after the offset, the bot would repeat it
+			return 0, fmt.Errorf("%w: invalid format", ErrTZParser)
+		}
 		if err == nil {
 			if hours < 0 || minutes < 0 || minutes > 59 {
 				return 0, fmt.Errorf("%w: invalid format", ErrTZParser)
@@ -158,7 +163,12 @@ func parseUTC(in string) (int, error) {
 	}
 	for i := range formatsShort {
 		var hours int64
-		_, err := fmt.Sscanf(in, formatsShort[i], &hours)
+		rest := strings.NewReader(in)
+		_, err := fmt.Fscanf(rest, formatsShort[i], &hours)
+		if err == nil && rest.Len() > 0 {
+			// text after the offset, the bot would repeat it
+			return 0, fmt.Errorf("%w: invalid format", ErrTZParser)
+		}
 		if err == nil {
 			if hours < 0 {
 				return 0, fmt.Errorf("%w: invalid format", ErrTZParser)

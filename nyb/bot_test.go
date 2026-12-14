@@ -351,3 +351,31 @@ func TestFetchedAnswerSkipsReplyLimit(t *testing.T) {
 		t.Fatalf("bob's answer was dropped, the bot said %d other things", len(said))
 	}
 }
+
+// Text after a UTC±N offset isn't repeated back: the bot says the offset
+// is malformed, and doesn't look it up as a place either
+func TestOffsetWithTextAfterIt(t *testing.T) {
+	resetNominatim(t)
+	url, arrived, _ := fakeNominatim(t, "")
+	srv := newFakeIRC(t)
+	bot := newTestBot(srv, url, false)
+	c := runBot(t, bot, srv)
+
+	for _, query := range []string{"!time gmt+0 ALL YOUR BASE", "!hny utc+0 visit example.com"} {
+		say(c, "mallory", query)
+		said, ok := srv.waitFor(t, "parser error: invalid format", 3*time.Second)
+		for _, m := range said {
+			if strings.Contains(m, "ALL YOUR BASE") || strings.Contains(m, "VISIT EXAMPLE.COM") {
+				t.Errorf("%q: the bot repeated the text: %q", query, m)
+			}
+		}
+		if !ok {
+			t.Errorf("%q: no parser error, the bot said %q", query, said)
+		}
+	}
+	select {
+	case q := <-arrived:
+		t.Errorf("Nominatim was asked for %q", q)
+	default:
+	}
+}
