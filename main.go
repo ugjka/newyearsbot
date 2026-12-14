@@ -212,9 +212,19 @@ func check(c config) error {
 			return fmt.Errorf("error: no channels defined")
 		}
 		channelReg := regexp.MustCompile(`^([#&][^\x07\x2C\s]{0,200})$`)
-		for _, ch := range c.Channels {
+		for i, ch := range c.Channels {
 			if !channelReg.MatchString(ch) {
 				return fmt.Errorf("error: invalid channel name: %s", ch)
+			}
+			// a channel listed twice, in other case or with another
+			// key, would get every announcement twice. The error
+			// doesn't show the key
+			name, _, _ := strings.Cut(ch, ":")
+			for _, other := range c.Channels[:i] {
+				otherName, _, _ := strings.Cut(other, ":")
+				if strings.EqualFold(name, otherName) {
+					return fmt.Errorf("error: channel %s is listed more than once", name)
+				}
 			}
 		}
 		if c.Nick == "" {
@@ -230,6 +240,11 @@ func check(c config) error {
 			return fmt.Errorf("error: invalid email address")
 		}
 		// Check optional inputs
+		// the bot uses SASL only with a password,
+		// it would connect without it and say nothing
+		if c.SaslNick != "" && c.SaslPass == "" {
+			return fmt.Errorf("error: saslnick given without saslpass")
+		}
 		if c.Server == "" {
 			return fmt.Errorf("error: no irc server defined")
 		}

@@ -84,6 +84,76 @@ func TestCheckUsesSubchecks(t *testing.T) {
 	}
 }
 
+// checkConfig returns a config for one bot that check accepts,
+// with channels
+func checkConfig(channels ...string) config {
+	return config{{
+		Nick:      "nybot",
+		Channels:  channels,
+		Server:    "irc.example.org:6697",
+		Email:     "bot@example.org",
+		Prefix:    "!",
+		Nominatim: "https://nominatim.example.org",
+	}}
+}
+
+// A channel listed twice would get every announcement twice
+func TestCheckDuplicateChannels(t *testing.T) {
+	good := [][]string{
+		{"#party", "#party2"},
+		{"#party", "&party"}, // another channel
+		{"#party:secret", "#party2:secret"},
+	}
+	bad := [][]string{
+		{"#party", "#party"},
+		{"#party", "#Party"},
+		{"#party:secret", "#party:secret2"},
+		{"#party", "#test", "#PARTY:secret"},
+	}
+	for _, chans := range good {
+		if err := check(checkConfig(chans...)); err != nil {
+			t.Errorf("%q rejected: %v", chans, err)
+		}
+	}
+	for _, chans := range bad {
+		err := check(checkConfig(chans...))
+		if err == nil {
+			t.Errorf("%q accepted", chans)
+			continue
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: the error shows the channel key: %v", chans, err)
+		}
+	}
+	// bots on other networks can have the same channel
+	conf := append(checkConfig("#party"), checkConfig("#party")...)
+	conf[1].Server = "irc.example.net:6697"
+	if err := check(conf); err != nil {
+		t.Errorf("two bots with the same channel rejected: %v", err)
+	}
+}
+
+// Without a SASL password the bot doesn't use SASL,
+// a SASL username alone would be ignored without a word
+func TestCheckSASL(t *testing.T) {
+	for _, tc := range []struct {
+		nick, pass string
+		ok         bool
+	}{
+		{"", "", true},
+		{"account", "hunter2", true},
+		{"", "hunter2", true}, // kittybot logs in as the bot's nick
+		{"account", "", false},
+	} {
+		conf := checkConfig("#party")
+		conf[0].SaslNick = tc.nick
+		conf[0].SaslPass = tc.pass
+		if err := check(conf); (err == nil) != tc.ok {
+			t.Errorf("saslnick %q, saslpass %q: got error %v, want ok %v", tc.nick, tc.pass, err, tc.ok)
+		}
+	}
+}
+
 func TestCheckCommand(t *testing.T) {
 	good := []string{
 		"PRIVMSG NickServ :identify hunter2",
