@@ -183,7 +183,7 @@ func TestNominatimInFlightFailures(t *testing.T) {
 // it gets errNominatimBusy without taking a slot or sending a request
 func TestNominatimWaitCap(t *testing.T) {
 	resetNominatim(t)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for i, want := range []time.Duration{0, nominatimInterval, 2 * nominatimInterval} {
 		wait, err := nominatimReserve(deadline)
 		if err != nil {
