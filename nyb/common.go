@@ -260,7 +260,7 @@ func (n *NominatimResult) UnmarshalJSON(data []byte) (err error) {
 
 // Nominatim usage policy asks for no more than 1 request per second,
 // we stay well under it
-const nominatimInterval = 2 * time.Second
+const nominatimInterval = 3 * time.Second
 
 // nominatimMaxWait is the longest a bot query waits for its turn,
 // with more queued up than that the bot says it's busy instead
