@@ -12,11 +12,11 @@ import (
 
 func main() {
 	bot := kitty.NewBot(
-		"testnet.ergo.chat:6697",
-		//"irc.libera.chat:6697",
+		//"testnet.ergo.chat:6697",
+		"irc.libera.chat:6697",
 		"happyhappy2025v2",
 		func(b *kitty.Bot) {
-			b.Channels = []string{"##ugjka2"}
+			b.Channels = []string{"#ugjka"}
 			b.SSL = true
 		},
 	)
