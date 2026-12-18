@@ -71,12 +71,12 @@ func (t TZ) Format(max int, color bool) (x string) {
 				x += ")"
 			}
 		}
+		if i < len(t.Countries)-1 {
+			x += ", "
+		}
 		if len(x) > total && prev > 0 {
 			x = x[:prev-1] + "\n" + x[prev:]
 			total += max
-		}
-		if i < len(t.Countries)-1 {
-			x += ", "
 		}
 	}
 	return x
